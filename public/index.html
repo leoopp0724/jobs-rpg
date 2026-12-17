@@ -8,11 +8,12 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23F6F1E7' stroke='%23202326' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='16' fill='%23F47742' stroke='%23202326' stroke-width='4'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/css/style.css" />
 </head>
-<body>
+<body class="host-page">
   <div class="host-shell">
     <!-- 頂部控制列（在 Canvas 之外，絕不入鏡） -->
     <header class="host-topbar">
       <div class="brand-group">
+        <img class="ui-icon" src="/assets/icons/apple2_manual.png" alt="" style="width:26px;height:26px;" />
         <h1>賈伯斯互動 RPG 主舞台</h1>
         <span id="roomPill" class="room-pill">ROOM: JOBS01</span>
         <span id="connPill" class="room-pill">連線中…</span>
@@ -23,15 +24,15 @@
       </div>
 
       <div class="toolbar-actions">
-        <button id="btnStartAndRecord" class="btn btn-primary">🎬 開始遊戲並自動錄影</button>
+        <button id="btnStartAndRecord" class="btn btn-primary"><img class="ui-icon-sm" src="/assets/icons/ui_camera.png" alt="" /> 開始遊戲並自動錄影</button>
         <button id="btnRecMode" class="btn btn-sage">🎞 模式：只錄劇情精華</button>
         <button id="btnManualHold" class="btn" disabled>⏺ 手動補錄</button>
         <button id="btnTabFallback" class="btn">🖥 備選：分頁錄影</button>
         <button id="btnExportStop" class="btn" disabled>💾 停止並下載錄影</button>
         <button id="btnFullscreen" class="btn">⛶ 全螢幕投影</button>
-        <button id="btnCopyUrl" class="btn">📱 複製手機進房網址</button>
+        <button id="btnCopyUrl" class="btn"><img class="ui-icon-sm" src="/assets/icons/iphone_prototype.png" alt="" /> 複製手機進房網址</button>
         <button id="btnMuteSpeakers" class="btn">🔊 音效：開</button>
-        <button id="btnOpenSaves" class="btn">💾 存檔／讀檔 (<span id="saveCountBadge">0</span>)</button>
+        <button id="btnOpenSaves" class="btn"><img class="ui-icon-sm" src="/assets/icons/ui_savebook.png" alt="" /> 存檔／讀檔 (<span id="saveCountBadge">0</span>)</button>
         <button id="btnToggleSidebar" class="btn btn-blue">⚙ 隱形控制面板</button>
       </div>
     </header>
@@ -47,10 +48,10 @@
 
     <!-- 結局破關後：RPG 讀檔重走分支動作條（絕不遮擋主舞台，也不入鏡） -->
     <div id="endingSaveBanner" class="ending-save-banner" style="display: none;">
-      <span>🏁 <strong>本輪劇情已完結！</strong> 像 RPG 一樣隨時讀檔重走別的歷史分支，或清除舊檔重來：</span>
+      <span><img class="ui-icon-sm" src="/assets/icons/ui_trophy.png" alt="" /> <strong>本輪劇情已完結！</strong> 像 RPG 一樣隨時讀檔重走別的歷史分支，或清除舊檔重來：</span>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button id="btnEndQuickLoadBranch" class="btn btn-primary btn-sm">⏪ 回到最近分支抉擇前</button>
-        <button id="btnEndOpenSaves" class="btn btn-blue btn-sm">📂 開啟完整存檔簿讀檔</button>
+        <button id="btnEndOpenSaves" class="btn btn-blue btn-sm"><img class="ui-icon-sm" src="/assets/icons/ui_savebook.png" alt="" /> 開啟完整存檔簿讀檔</button>
         <button id="btnEndResetRoom" class="btn btn-sm">🔄 重開第一幕新局</button>
         <button id="btnEndClearSaves" class="btn btn-sm">🗑 清除全部存檔</button>
       </div>
@@ -91,7 +92,7 @@
         </div>
 
         <div class="panel-section">
-          <h2>🎬 流程推進與救場逃生鈕</h2>
+          <h2><img class="ui-icon-sm" src="/assets/icons/ui_camera.png" alt="" /> 流程推進與救場逃生鈕</h2>
           <div class="btn-grid">
             <button id="btnLockJoin" class="btn btn-sm">🔒 鎖定進房</button>
             <button id="btnReissueKey" class="btn btn-sm btn-sage">🗝 補發鑰匙／解門</button>
@@ -103,7 +104,7 @@
         </div>
 
         <div class="panel-section">
-          <h2>💾 RPG 分支存檔與讀檔（<span id="sidebarSaveCount">0</span>）</h2>
+          <h2><img class="ui-icon-sm" src="/assets/icons/ui_savebook.png" alt="" /> RPG 分支存檔與讀檔（<span id="sidebarSaveCount">0</span>）</h2>
           <div style="font-size:0.76rem; color:var(--ink-muted); line-height:1.4;">
             到達新幕起點、開門機關、投票抉擇點與結局時自動存檔；完局後可隨時讀檔重選路線。
           </div>
@@ -116,7 +117,7 @@
         </div>
 
         <div class="panel-section">
-          <h2>💬 全班聊天公評與表情貼控管</h2>
+          <h2><img class="ui-icon-sm" src="/assets/icons/ui_chat.png" alt="" /> 全班聊天公評與表情貼控管</h2>
           <div class="btn-grid">
             <button id="btnToggleStageChat" class="btn btn-sm btn-sage">📺 舞台彈幕：開</button>
             <button id="btnToggleChatMute" class="btn btn-sm">💬 公頻發言：開放</button>
@@ -125,7 +126,7 @@
           <div id="hostChatList" class="chat-feed-list" style="max-height:155px;"></div>
           <div class="chat-input-row">
             <input id="inHostChat" class="input-text" maxlength="60" placeholder="以主持人身分發送公評…" autocomplete="off" />
-            <button id="btnHostChatSend" class="btn btn-sm btn-primary" style="white-space:nowrap;">🎤 發言</button>
+            <button id="btnHostChatSend" class="btn btn-sm btn-primary" style="white-space:nowrap;">發言</button>
           </div>
           <button id="btnClearChat" class="btn btn-sm">🧹 清空現場公評與貼圖</button>
         </div>

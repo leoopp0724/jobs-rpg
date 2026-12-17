@@ -904,6 +904,123 @@ button, input, select {
   align-items: center;
 }
 
+/* Nanobanana3 專屬網頁底圖與複古繪本圖示樣式 */
+body.host-page {
+  background: url('/assets/desktop_backdrop.jpg') center center / cover fixed no-repeat var(--bg);
+}
+
+body.host-page .host-topbar {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(6px);
+}
+
+body.host-page .admin-sidebar {
+  background: rgba(255, 255, 255, 0.93);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 24px rgba(32, 35, 38, 0.08);
+}
+
+body.host-page .stage-wrap {
+  box-shadow: 0 12px 32px rgba(32, 35, 38, 0.14);
+}
+
+body.mobile-page {
+  background: url('/assets/mobile_backdrop.jpg') center top / 100% auto repeat-y var(--bg);
+}
+
+body.mobile-page .mobile-shell {
+  background: transparent;
+}
+
+body.mobile-page .join-card,
+body.mobile-page .fog-card,
+body.mobile-page .vote-mobile-card {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(5px);
+  box-shadow: 0 6px 18px rgba(32, 35, 38, 0.08);
+}
+
+.ui-icon {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.ui-icon-sm {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.ui-icon-lg {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.role-crest-img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.item-icon {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.inv-detail-img {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #FFFFFF;
+  border: 1.5px solid var(--ink);
+  padding: 3px;
+  flex-shrink: 0;
+}
+
+.sticker-img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.fog-icon {
+  width: 68%;
+  height: 68%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.fog-me-icon {
+  width: 72%;
+  height: 72%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.fog-badge-img {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 5px;
+  border: 1px solid var(--ink);
+  padding: 1px;
+}
+
 @media (max-width: 1024px) {
   .host-workspace {
     grid-template-columns: 1fr;

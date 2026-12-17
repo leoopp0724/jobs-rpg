@@ -1,4 +1,4 @@
-import { GRID, ROLES, ACTS, GROUP_CREDITS } from './game-data.js';
+import { GRID, ROLES, ACTS, ITEMS, STICKERS, UI_ICONS, GROUP_CREDITS } from './game-data.js';
 import { buildQrCanvas } from './qr-helper.js';
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -42,9 +42,21 @@ export class StageRenderer {
     this.joinUrl = '';
     this.qrCanvas = null;
     this.images = {};
+    this.iconCache = new Map();
     this.visualPlayers = new Map(); // uid -> { px, py, scale, alpha }
     this.rafId = null;
     this.preloadAssets();
+  }
+
+  getIcon(url) {
+    if (!url) return null;
+    if (!this.iconCache.has(url)) {
+      const img = new Image();
+      img.src = url;
+      this.iconCache.set(url, img);
+    }
+    const im = this.iconCache.get(url);
+    return im && im.complete && im.naturalWidth > 0 ? im : null;
   }
 
   preloadAssets() {
@@ -58,6 +70,16 @@ export class StageRenderer {
       const img = new Image();
       img.src = src;
       this.images[k] = img;
+    }
+    const iconUrls = new Set([
+      ...Object.values(ROLES).map((r) => r.iconUrl),
+      ...Object.values(ITEMS).map((i) => i.iconUrl),
+      ...STICKERS.map((s) => s.iconUrl),
+      ...Object.values(UI_ICONS),
+      ...Object.values(ACTS).flatMap((a) => a.nodes.map((n) => n.iconUrl)),
+    ]);
+    for (const u of iconUrls) {
+      if (u) this.getIcon(u);
     }
   }
 
@@ -183,22 +205,31 @@ export class StageRenderer {
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      ctx.fillStyle = role.color;
+      ctx.fillStyle = '#F6F1E7';
       ctx.beginPath();
-      ctx.arc(rx + 28, ry + 34, 15, 0, Math.PI * 2);
+      ctx.arc(rx + 28, ry + 34, 17, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = '700 15px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(role.icon, rx + 28, ry + 39);
+      ctx.strokeStyle = role.color;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      const roleIc = this.getIcon(role.iconUrl);
+      if (roleIc) {
+        ctx.drawImage(roleIc, rx + 15, ry + 21, 26, 26);
+      } else {
+        ctx.fillStyle = role.color;
+        ctx.font = '700 15px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(role.icon, rx + 28, ry + 39);
+      }
 
       ctx.textAlign = 'left';
       ctx.fillStyle = '#202326';
       ctx.font = '700 16px "Noto Sans TC", sans-serif';
-      ctx.fillText(role.name, rx + 52, ry + 30);
+      ctx.fillText(role.name, rx + 54, ry + 30);
       ctx.fillStyle = '#716C67';
       ctx.font = '500 13px "Noto Sans TC", sans-serif';
-      ctx.fillText(role.archetype, rx + 52, ry + 51);
+      ctx.fillText(role.archetype, rx + 54, ry + 51);
     });
 
     // 右上掃碼卡片
@@ -209,10 +240,12 @@ export class StageRenderer {
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
+    const phoneIc = this.getIcon(ITEMS.iphone_prototype?.iconUrl);
+    if (phoneIc) ctx.drawImage(phoneIc, 980, 76, 24, 24);
     ctx.textAlign = 'center';
     ctx.fillStyle = '#202326';
-    ctx.font = '800 18px "Noto Sans TC", sans-serif';
-    ctx.fillText('📱 手機掃碼免安裝進房', 1093, 96);
+    ctx.font = '800 17.5px "Noto Sans TC", sans-serif';
+    ctx.fillText('手機掃碼免安裝進房', phoneIc ? 1106 : 1093, 95);
 
     if (this.qrCanvas) {
       ctx.drawImage(this.qrCanvas, 993, 114, 200, 200);
@@ -260,14 +293,23 @@ export class StageRenderer {
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      ctx.fillStyle = role.color;
-      ctx.beginPath();
-      ctx.arc(cx + 15, cy + 14.5, 9, 0, Math.PI * 2);
-      ctx.fill();
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '700 10px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(role.icon, cx + 15, cy + 18);
+      ctx.beginPath();
+      ctx.arc(cx + 15, cy + 14.5, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = role.color;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      const chipIc = this.getIcon(role.iconUrl);
+      if (chipIc) {
+        ctx.drawImage(chipIc, cx + 7, cy + 6.5, 16, 16);
+      } else {
+        ctx.fillStyle = role.color;
+        ctx.font = '700 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(role.icon, cx + 15, cy + 18);
+      }
 
       ctx.textAlign = 'left';
       ctx.fillStyle = '#202326';
@@ -417,11 +459,13 @@ export class StageRenderer {
       ctx.fillText(z.label, zx, zy + 4.5);
     }
 
-    // 4. 鎖定門鎖障礙指示
+    // 4. 鎖定門鎖障礙指示（搭配專屬繪本鎖頭圖示）
     const unlocked = new Set(this.state.unlockedGates || []);
+    const lockIc = this.getIcon(UI_ICONS.lock);
     for (const [gid, cells] of Object.entries(actDef.walkableDef.gates)) {
       if (unlocked.has(gid)) continue;
-      for (const key of cells) {
+      const cellArr = Array.from(cells);
+      cellArr.forEach((key, idx) => {
         const [c, r] = key.split(',').map(Number);
         const x = GRID.OX + c * GRID.CELL;
         const y = GRID.OY + r * GRID.CELL;
@@ -432,7 +476,10 @@ export class StageRenderer {
         ctx.setLineDash([5, 4]);
         ctx.strokeRect(x + 3, y + 3, GRID.CELL - 6, GRID.CELL - 6);
         ctx.setLineDash([]);
-      }
+        if (lockIc && idx === Math.floor(cellArr.length / 2)) {
+          ctx.drawImage(lockIc, x + 9, y + 9, 32, 32);
+        }
+      });
     }
 
     // 5. 繪製互動機關、寶箱、集氣光圈與隱藏彩蛋
@@ -451,6 +498,14 @@ export class StageRenderer {
         ctx.beginPath();
         ctx.arc(x, y, rad, 0, Math.PI * 2);
         ctx.fill();
+
+        const portalIc = this.getIcon(node.iconUrl || UI_ICONS.portal);
+        if (portalIc) {
+          ctx.globalAlpha = isSolved ? 0.55 : 0.85;
+          const sz = 54 + Math.sin(now / 320) * 3;
+          ctx.drawImage(portalIc, x - sz / 2, y - sz / 2, sz, sz);
+          ctx.globalAlpha = 1;
+        }
 
         ctx.strokeStyle = isSolved ? '#82A391' : '#F47742';
         ctx.lineWidth = 3;
@@ -471,10 +526,10 @@ export class StageRenderer {
 
         // 光圈提示牌
         const badgeText = isSolved
-          ? `✅ ${node.title}`
-          : `⚡ 集氣 ${prog.holders?.length || 0}/${prog.required || node.requiredCount} 人 (${Math.round(ratio * 100)}%)`;
+          ? `完成｜${node.title}`
+          : `集氣 ${prog.holders?.length || 0}/${prog.required || node.requiredCount} 人 (${Math.round(ratio * 100)}%)`;
         ctx.font = '800 13px "Noto Sans TC", sans-serif';
-        const bw = ctx.measureText(badgeText).width + 18;
+        const bw = ctx.measureText(badgeText).width + 20;
         ctx.fillStyle = isSolved ? '#82A391' : '#202326';
         roundRect(ctx, x - bw / 2, y + rad - 12, bw, 24, 12);
         ctx.fill();
@@ -482,7 +537,7 @@ export class StageRenderer {
         ctx.textAlign = 'center';
         ctx.fillText(badgeText, x, y + rad + 4);
       } else {
-        // 一般圖示節點
+        // 一般圖示節點（Nanobanana3 專屬去背插畫徽章）
         const pulse = isSolved ? 1 : 1 + 0.08 * Math.sin(now / 280 + node.c);
         ctx.save();
         ctx.translate(x, y);
@@ -496,19 +551,40 @@ export class StageRenderer {
         else if (node.type === 'role_clue') ringColor = ROLES[node.role]?.color || '#82A391';
         else if (node.type === 'act_portal') ringColor = '#438CC8';
 
-        ctx.globalAlpha = isSolved ? 0.45 : 1;
+        ctx.globalAlpha = isSolved ? 0.54 : 1;
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
-        ctx.arc(0, 0, 18, 0, Math.PI * 2);
+        ctx.arc(0, 0, 20, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = ringColor;
         ctx.lineWidth = 3.5;
         ctx.stroke();
 
-        ctx.font = '18px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(isSolved && node.type !== 'act_portal' ? '✓' : node.icon, 0, 1);
+        const nodeIc = this.getIcon(node.iconUrl);
+        if (nodeIc) {
+          ctx.drawImage(nodeIc, -14, -14, 28, 28);
+        } else {
+          ctx.font = '18px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(node.icon, 0, 1);
+        }
+
+        if (isSolved && node.type !== 'act_portal') {
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = '#2E7D5B';
+          ctx.beginPath();
+          ctx.arc(13, -13, 8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '900 10px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('✓', 13, -12.5);
+        }
         ctx.restore();
       }
     }
@@ -569,10 +645,11 @@ export class StageRenderer {
     // 靜止與睡眠先畫，正在移動或持道具者優先畫在最上層
     drawItems.sort((a, b) => Number(a.recentlyActive) - Number(b.recentlyActive));
 
-    // Pass A：繪製角色圓形與職能外環
+    // Pass A：繪製角色圓形與職能外環＋專屬繪本徽章
     for (const item of drawItems) {
       const { p, vp, recentlyActive, isSleeping, isFrozen, idx } = item;
       const role = ROLES[p.role] || ROLES.hardware;
+      const roleIc = this.getIcon(role.iconUrl);
 
       ctx.save();
       ctx.globalAlpha = vp.alpha;
@@ -582,40 +659,49 @@ export class StageRenderer {
       if (recentlyActive && !isSleeping) {
         ctx.fillStyle = role.color + '44';
         ctx.beginPath();
-        ctx.arc(0, 0, 16, 0, Math.PI * 2);
+        ctx.arc(0, 0, 18, 0, Math.PI * 2);
         ctx.fill();
       }
 
       ctx.fillStyle = isFrozen ? '#BCE3FA' : '#FFFFFF';
       ctx.beginPath();
-      ctx.arc(0, 0, 11, 0, Math.PI * 2);
+      ctx.arc(0, 0, 13, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.strokeStyle = isFrozen ? '#438CC8' : role.color;
       ctx.lineWidth = 3.2;
       ctx.stroke();
 
-      ctx.fillStyle = isFrozen ? '#202326' : role.color;
-      ctx.font = '700 10.5px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(isFrozen ? '❄' : role.icon, 0, 0.5);
+      if (roleIc && !isFrozen) {
+        ctx.drawImage(roleIc, -10, -10, 20, 20);
+      } else {
+        ctx.fillStyle = isFrozen ? '#202326' : role.color;
+        ctx.font = '700 10.5px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(isFrozen ? '❄' : role.icon, 0, 0.5);
+      }
 
       if (p.holdingItem) {
+        const heldObj = ITEMS[p.holdingItem];
+        const heldIc = this.getIcon(heldObj?.iconUrl);
         ctx.fillStyle = '#F4C84C';
         ctx.beginPath();
-        ctx.arc(9, -9, 5.5, 0, Math.PI * 2);
+        ctx.arc(11, -11, 8, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#202326';
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
+        if (heldIc) {
+          ctx.drawImage(heldIc, 5, -17, 12, 12);
+        }
       }
 
       if (isSleeping) {
         const zOff = Math.sin(now / 350 + idx) * 2;
         ctx.fillStyle = '#202326';
         ctx.font = '800 10px monospace';
-        ctx.fillText('Zzz', 14, -12 + zOff);
+        ctx.fillText('Zzz', 15, -12 + zOff);
       }
 
       ctx.restore();
@@ -682,11 +768,12 @@ export class StageRenderer {
       if (age < 0 || age > 4500) continue;
       const alpha = age > 3800 ? Math.max(0, (4500 - age) / 700) : 1;
       const role = ROLES[p.role] || ROLES.hardware;
+      const ic = this.getIcon(st.iconUrl || UI_ICONS.chat);
 
       ctx.save();
       ctx.globalAlpha = alpha;
       if (st.isItemEffect) {
-        const ringR = 14 + ((age % 900) / 900) * 26;
+        const ringR = 14 + ((age % 900) / 900) * 28;
         ctx.strokeStyle = '#F4C84C';
         ctx.lineWidth = 3;
         ctx.beginPath();
@@ -695,26 +782,30 @@ export class StageRenderer {
       }
 
       const rawMsg = String(st.label || '').trim();
-      const shortMsg = Array.from(rawMsg).slice(0, 13).join('') + (Array.from(rawMsg).length > 13 ? '…' : '');
-      const bubbleTxt = `${st.emoji || '💬'} ${shortMsg}`;
+      const shortMsg = Array.from(rawMsg).slice(0, 12).join('') + (Array.from(rawMsg).length > 12 ? '…' : '');
       ctx.font = '800 12.5px "PingFang TC", "Microsoft JhengHei", sans-serif';
-      const bw = Math.min(220, ctx.measureText(bubbleTxt).width + 18);
-      const bh = 25;
+      const txtW = ctx.measureText(shortMsg).width;
+      const bw = Math.min(235, txtW + (ic ? 38 : 22));
+      const bh = 28;
       const bx = Math.max(12, Math.min(W - bw - 12, vp.px - bw / 2));
       const floatUp = Math.sin(Math.min(1, age / 240) * (Math.PI / 2)) * 6;
-      const by = Math.max(60, vp.py - 46 * vp.scale - floatUp);
+      const by = Math.max(58, vp.py - 48 * vp.scale - floatUp);
 
       ctx.fillStyle = st.isItemEffect ? '#FFF4D4' : '#FFFFFF';
-      roundRect(ctx, bx, by, bw, bh, 12);
+      roundRect(ctx, bx, by, bw, bh, 14);
       ctx.fill();
       ctx.strokeStyle = st.isItemEffect ? '#F47742' : role.color;
       ctx.lineWidth = 2;
       ctx.stroke();
 
+      if (ic) {
+        ctx.drawImage(ic, bx + 5, by + 3, 22, 22);
+      }
+
       ctx.fillStyle = '#202326';
-      ctx.textAlign = 'center';
+      ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(bubbleTxt, bx + bw / 2, by + bh / 2 + 0.5);
+      ctx.fillText(shortMsg, bx + (ic ? 30 : 11), by + bh / 2 + 0.5);
       ctx.restore();
     }
 
@@ -968,11 +1059,13 @@ export class StageRenderer {
     ctx.fillStyle = '#EFE9DD';
     roundRect(ctx, 68, 514, 652, 58, 12);
     ctx.fill();
+    const ideaIc = this.getIcon(ITEMS.idea_note?.iconUrl);
+    if (ideaIc) ctx.drawImage(ideaIc, 78, 528, 28, 28);
     ctx.fillStyle = '#202326';
     ctx.font = '700 14.5px "Noto Sans TC", sans-serif';
-    const tkLines = wrapTextLines(ctx, `💡 企管啟示：${ending.takeaway}`, 624);
+    const tkLines = wrapTextLines(ctx, `企管啟示：${ending.takeaway}`, 606);
     tkLines.forEach((ln, idx) => {
-      ctx.fillText(ln, 82, 538 + idx * 22);
+      ctx.fillText(ln, 112, 538 + idx * 22);
     });
 
     // 右欄：彩蛋與關鍵發現者表揚名單（僅顯示 4 字短暱稱＋職能色徽，絕無學號）
@@ -983,9 +1076,11 @@ export class StageRenderer {
     ctx.lineWidth = 3;
     ctx.stroke();
 
+    const trophyIc = this.getIcon(UI_ICONS.trophy);
+    if (trophyIc) ctx.drawImage(trophyIc, 798, 128, 30, 30);
     ctx.fillStyle = '#202326';
     ctx.font = '800 20px "Noto Sans TC", sans-serif';
-    ctx.fillText('🏆 彩蛋與史料關鍵發現者表揚', 802, 152);
+    ctx.fillText('彩蛋與史料關鍵發現者表揚', trophyIc ? 836 : 802, 150);
 
     const list = (this.state.discoverers || []).slice(0, 8);
     if (list.length === 0) {
@@ -999,14 +1094,24 @@ export class StageRenderer {
         ctx.fillStyle = '#F6F1E7';
         roundRect(ctx, 800, y, 414, 40, 10);
         ctx.fill();
-        ctx.fillStyle = role.color;
-        ctx.beginPath();
-        ctx.arc(822, y + 20, 11, 0, Math.PI * 2);
-        ctx.fill();
+
         ctx.fillStyle = '#FFFFFF';
-        ctx.font = '700 11px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(role.icon, 822, y + 24);
+        ctx.beginPath();
+        ctx.arc(822, y + 20, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = role.color;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+
+        const roleIc = this.getIcon(role.iconUrl);
+        if (roleIc) {
+          ctx.drawImage(roleIc, 812, y + 10, 20, 20);
+        } else {
+          ctx.fillStyle = role.color;
+          ctx.font = '700 11px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(role.icon, 822, y + 24);
+        }
 
         ctx.textAlign = 'left';
         ctx.fillStyle = '#202326';
@@ -1043,23 +1148,28 @@ export class StageRenderer {
       const age = now - (m.at || 0);
       const alpha = age > 10000 ? Math.max(0, (12000 - age) / 2000) : 1;
       const role = ROLES[m.role] || ROLES.hardware;
-      const txt = `${m.stickerEmoji ? m.stickerEmoji + ' ' : ''}${m.nickname}：${m.text}`;
+      const ic = this.getIcon(m.stickerIconUrl || UI_ICONS.chat);
+      const txt = `${m.nickname}：${m.text}`;
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.font = '700 13px "PingFang TC", "Microsoft JhengHei", sans-serif';
-      const w = Math.min(370, ctx.measureText(txt).width + 28);
+      const w = Math.min(370, ctx.measureText(txt).width + (ic ? 44 : 28));
       const x = W - w - 24;
       const y = 14 + idx * 34;
       ctx.fillStyle = m.isHost ? '#F4C84C' : '#31363B';
       roundRect(ctx, x, y, w, 28, 14);
       ctx.fill();
-      ctx.fillStyle = m.isHost ? '#202326' : role.color;
-      ctx.beginPath();
-      ctx.arc(x + 14, y + 14, 4.5, 0, Math.PI * 2);
-      ctx.fill();
+      if (ic) {
+        ctx.drawImage(ic, x + 7, y + 3, 22, 22);
+      } else {
+        ctx.fillStyle = m.isHost ? '#202326' : role.color;
+        ctx.beginPath();
+        ctx.arc(x + 14, y + 14, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.textAlign = 'left';
       ctx.fillStyle = m.isHost ? '#202326' : '#FFFFFF';
-      ctx.fillText(txt.slice(0, 28), x + 25, y + 19);
+      ctx.fillText(txt.slice(0, 26), x + (ic ? 33 : 25), y + 19);
       ctx.restore();
     });
   }
@@ -1073,23 +1183,24 @@ export class StageRenderer {
       const age = now - (m.at || 0);
       const alpha = age > 11000 ? Math.max(0, (13000 - age) / 2000) : 1;
       const role = ROLES[m.role] || ROLES.hardware;
-      const prefix = m.isHost ? '🎤 主持人' : m.nickname;
-      const label = `${m.stickerEmoji ? m.stickerEmoji + ' ' : ''}${prefix}：${m.text}`;
+      const prefix = m.isHost ? '主持人' : m.nickname;
+      const label = `${prefix}：${m.text}`;
+      const ic = this.getIcon(m.stickerIconUrl || UI_ICONS.chat);
 
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.font = '700 13px "PingFang TC", "Microsoft JhengHei", sans-serif';
-      const boxW = Math.min(360, ctx.measureText(label).width + 32);
-      const boxH = 32;
+      const boxW = Math.min(370, ctx.measureText(label).width + (ic ? 54 : 32));
+      const boxH = 34;
       const x = W - boxW - 18;
-      const y = H - baseBottom - boxH - idx * 38;
+      const y = H - baseBottom - boxH - idx * 40;
 
       ctx.fillStyle = m.isHost
         ? 'rgba(244, 200, 76, 0.96)'
         : m.isItemEffect
-        ? 'rgba(255, 246, 216, 0.94)'
-        : 'rgba(32, 35, 38, 0.86)';
-      roundRect(ctx, x, y, boxW, boxH, 16);
+        ? 'rgba(255, 246, 216, 0.95)'
+        : 'rgba(32, 35, 38, 0.88)';
+      roundRect(ctx, x, y, boxW, boxH, 17);
       ctx.fill();
       ctx.strokeStyle = m.isHost || m.isItemEffect ? '#202326' : role.color;
       ctx.lineWidth = 2;
@@ -1097,14 +1208,18 @@ export class StageRenderer {
 
       ctx.fillStyle = m.isHost ? '#202326' : role.color;
       ctx.beginPath();
-      ctx.arc(x + 14, y + boxH / 2, 5, 0, Math.PI * 2);
+      ctx.arc(x + 13, y + boxH / 2, 4.5, 0, Math.PI * 2);
       ctx.fill();
+
+      if (ic) {
+        ctx.drawImage(ic, x + 22, y + 5, 24, 24);
+      }
 
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = m.isHost || m.isItemEffect ? '#202326' : '#FFFFFF';
-      const clipped = label.length > 28 ? label.slice(0, 28) + '…' : label;
-      ctx.fillText(clipped, x + 25, y + boxH / 2 + 0.5);
+      const clipped = label.length > 26 ? label.slice(0, 26) + '…' : label;
+      ctx.fillText(clipped, x + (ic ? 50 : 25), y + boxH / 2 + 0.5);
       ctx.restore();
     });
   }

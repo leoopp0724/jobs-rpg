@@ -1752,6 +1752,7 @@ wss.on('connection', (ws) => {
       const displayText = cleanText || sticker.label;
       player.lastSticker = {
         emoji: sticker ? sticker.emoji : '💬',
+        iconUrl: sticker ? sticker.iconUrl : '/assets/icons/ui_chat.png',
         label: displayText,
         isItemEffect: false,
         at: now,
@@ -1763,6 +1764,7 @@ wss.on('connection', (ws) => {
         role: player.role,
         text: displayText,
         stickerEmoji: sticker ? sticker.emoji : '',
+        stickerIconUrl: sticker ? sticker.iconUrl : '/assets/icons/ui_chat.png',
         isHost: false,
         isItemEffect: false,
         at: now,
@@ -1801,6 +1803,7 @@ wss.on('connection', (ws) => {
 
       player.lastSticker = {
         emoji: item.icon,
+        iconUrl: item.iconUrl,
         label: `${item.name}｜${item.shout}`,
         isItemEffect: true,
         at: now,
@@ -1812,6 +1815,7 @@ wss.on('connection', (ws) => {
         role: player.role,
         text: `展示【${item.name}】：${item.shout}`,
         stickerEmoji: item.icon,
+        stickerIconUrl: item.iconUrl,
         isHost: false,
         isItemEffect: true,
         at: now,
@@ -2080,6 +2084,7 @@ wss.on('connection', (ws) => {
           role: 'strategy',
           text: textChars || sticker.label,
           stickerEmoji: sticker ? sticker.emoji : '🎤',
+          stickerIconUrl: sticker ? sticker.iconUrl : '/assets/icons/ui_chat.png',
           isHost: true,
           isItemEffect: false,
           at: now,

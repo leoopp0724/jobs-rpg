@@ -49,11 +49,16 @@ for (const role of Object.values(ROLES)) {
   btn.className = 'role-option';
   btn.dataset.role = role.id;
   btn.innerHTML = `
-    <div style="display:flex;align-items:center;gap:6px;">
-      <span class="role-dot" style="background:${role.color};"></span>
-      <strong style="font-size:0.86rem;">${role.icon} ${role.name}</strong>
+    <div style="display:flex;align-items:center;gap:8px;">
+      <img class="role-crest-img" src="${role.iconUrl}" alt="" />
+      <div style="display:flex;flex-direction:column;">
+        <strong style="font-size:0.86rem; display:inline-flex; align-items:center; gap:5px;">
+          <span class="role-dot" style="background:${role.color}; width:8px; height:8px;"></span>
+          ${role.name}
+        </strong>
+        <span style="font-size:0.72rem;color:var(--ink-muted);">${role.archetype}</span>
+      </div>
     </div>
-    <span style="font-size:0.74rem;color:var(--ink-muted);">${role.archetype}</span>
   `;
   btn.addEventListener('click', () => {
     const already = btn.classList.contains('selected');
@@ -346,7 +351,7 @@ function renderSoloRoleBar(me) {
       btn.style.background = role.color;
       btn.style.color = '#FFFFFF';
     }
-    btn.textContent = `${role.icon} ${role.shortTag}`;
+    btn.innerHTML = `<img class="ui-icon-sm" src="${escapeHtml(role.iconUrl)}" alt="" /> ${escapeHtml(role.shortTag)}`;
     btn.addEventListener('click', () => {
       client?.send({ type: 'player_switch_role', role: role.id });
     });
@@ -367,9 +372,13 @@ function renderAll() {
 
   const heldBadge = document.getElementById('heldBadge');
   const heldItemObj = me.holdingItem ? ITEMS[me.holdingItem] : null;
-  heldBadge.textContent = me.holdingItem
-    ? `🔑 持有：${heldItemObj ? heldItemObj.icon + ' ' + heldItemObj.name : me.holdingItem}`
-    : '🎒 空手';
+  if (me.holdingItem && heldItemObj) {
+    heldBadge.innerHTML = `<img class="ui-icon-sm" src="${escapeHtml(heldItemObj.iconUrl)}" alt="" /> 持有：${escapeHtml(heldItemObj.name)}`;
+  } else if (me.holdingItem) {
+    heldBadge.textContent = `持有：${me.holdingItem}`;
+  } else {
+    heldBadge.innerHTML = `<img class="ui-icon-sm" src="/assets/icons/ui_backpack.png" alt="" /> 空手`;
+  }
 
   renderMissionCompass(me);
   renderSoloRoleBar(me);
@@ -425,18 +434,23 @@ function renderFogGrid(me) {
 
       if (isLocked) {
         cell.classList.add('locked-gate');
-        cell.textContent = '🔒';
+        cell.innerHTML = `<img class="fog-icon" src="/assets/icons/node_lock.png" alt="鎖" />`;
       } else if (!isWalk) {
         cell.classList.add('wall');
       }
 
-      // 節點圖示
+      // 節點圖示（使用 Nanobanana3 去背插畫）
       const node = actDef.nodes.find((n) => n.c === c && n.r === r);
       if (node) {
         const isDone = solved.has(node.id);
-        cell.textContent = isDone && node.type !== 'act_portal' ? '✓' : node.icon;
+        if (node.iconUrl) {
+          cell.innerHTML = `<img class="fog-icon" src="${escapeHtml(node.iconUrl)}" alt="" style="${isDone && node.type !== 'act_portal' ? 'opacity:0.45;' : ''}" />` +
+            (isDone && node.type !== 'act_portal' ? '<span class="cell-badge" style="background:#2E7D5B;">✓</span>' : '');
+        } else {
+          cell.textContent = isDone && node.type !== 'act_portal' ? '✓' : node.icon;
+        }
         if (Math.abs(dc) <= 1 && Math.abs(dr) <= 1 && !nearbyNodeDesc) {
-          nearbyNodeDesc = `${node.icon} ${node.title}：${node.hint || ''}`;
+          nearbyNodeDesc = `${node.title}：${node.hint || ''}`;
         }
       }
 
@@ -449,8 +463,8 @@ function renderFogGrid(me) {
         cell.classList.add('is-me');
         const role = ROLES[me.role] || ROLES.hardware;
         cell.style.borderColor = role.color;
-        cell.innerHTML = `<span style="color:${role.color};font-weight:900;">${role.icon}</span>` +
-          (node ? `<span class="cell-badge">${node.icon}</span>` : '');
+        cell.innerHTML = `<img class="fog-me-icon" src="${escapeHtml(role.iconUrl)}" alt="" />` +
+          (node && node.iconUrl ? `<img class="fog-badge-img" src="${escapeHtml(node.iconUrl)}" alt="" />` : node ? `<span class="cell-badge">${node.icon}</span>` : '');
       } else if (othersHere.length > 0) {
         const dot = document.createElement('span');
         dot.className = 'cell-badge';
@@ -598,7 +612,7 @@ function initStickerGrid() {
     btn.type = 'button';
     btn.className = 'sticker-btn';
     btn.dataset.stickerId = st.id;
-    btn.innerHTML = `<span class="st-emoji">${st.emoji}</span><span class="st-label">${escapeHtml(st.label)}</span>`;
+    btn.innerHTML = `<img class="sticker-img" src="${escapeHtml(st.iconUrl)}" alt="" /><span class="st-label">${escapeHtml(st.label)}</span>`;
     btn.addEventListener('click', () => {
       client?.send({ type: 'player_chat', stickerId: st.id });
     });
@@ -610,6 +624,7 @@ initStickerGrid();
 function renderInventory(me) {
   const grid = document.getElementById('inventoryGrid');
   const countEl = document.getElementById('invCountBadge');
+  const imgEl = document.getElementById('invDetailImg');
   const titleEl = document.getElementById('invDetailTitle');
   const kindEl = document.getElementById('invDetailKind');
   const loreEl = document.getElementById('invDetailLore');
@@ -635,7 +650,7 @@ function renderInventory(me) {
     chip.type = 'button';
     chip.className = 'inv-item-chip' + (selectedItemId === id ? ' selected' : '') + (isHeld ? ' is-held' : '');
     chip.innerHTML = `
-      <span>${item.icon}</span>
+      <img class="item-icon" src="${escapeHtml(item.iconUrl)}" alt="" />
       <span class="inv-item-name">${escapeHtml(item.name)}${isHeld ? ' (手中)' : ''}</span>
     `;
     chip.addEventListener('click', () => {
@@ -647,7 +662,8 @@ function renderInventory(me) {
 
   const active = ITEMS[selectedItemId];
   if (active && titleEl && kindEl && loreEl && useBtn) {
-    titleEl.textContent = `${active.icon} ${active.name}`;
+    if (imgEl && active.iconUrl) imgEl.src = active.iconUrl;
+    titleEl.textContent = active.name;
     kindEl.textContent = me.holdingItem === active.id ? '任務手持中' : active.kind;
     loreEl.textContent = active.lore;
     useBtn.disabled = false;
@@ -683,10 +699,12 @@ function renderChatPanel() {
     row.className = 'chat-msg-row' + (m.isHost ? ' is-host' : m.isItemEffect ? ' is-item' : '');
     const role = ROLES[m.role] || ROLES.hardware;
     const dotColor = m.isHost ? '#F47742' : role.color;
-    const name = m.isHost ? '🎤 主持人' : escapeHtml(m.nickname);
+    const name = m.isHost ? '主持人' : escapeHtml(m.nickname);
+    const icUrl = m.stickerIconUrl || '/assets/icons/ui_chat.png';
     row.innerHTML = `
       <span class="role-dot" style="background:${dotColor}; width:8px; height:8px; margin-top:4px; flex-shrink:0;"></span>
-      <div><strong>${name}</strong>：${m.stickerEmoji ? `${m.stickerEmoji} ` : ''}${escapeHtml(m.text)}</div>
+      <img class="ui-icon-sm" src="${escapeHtml(icUrl)}" alt="" style="margin-top:1px;" />
+      <div><strong>${name}</strong>：${escapeHtml(m.text)}</div>
     `;
     listEl.appendChild(row);
   }

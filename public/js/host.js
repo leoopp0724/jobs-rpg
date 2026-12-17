@@ -415,6 +415,7 @@ function renderRoster() {
       <div class="roster-head">
         <div class="roster-meta">
           <span class="role-dot" style="background:${role.color};"></span>
+          <img class="ui-icon-sm" src="${escapeHtml(role.iconUrl)}" alt="" />
           <strong>${escapeHtml(p.nickname)}</strong>
           <span class="mono" style="font-size:0.75rem;color:var(--ink-muted);">${escapeHtml(p.studentId)}</span>
           ${p.isBot ? '<span class="status-tag">🤖 模擬</span>' : ''}
@@ -834,7 +835,7 @@ function initHostStickerRow() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'sticker-btn';
-    btn.innerHTML = `<span class="st-emoji">${st.emoji}</span><span class="st-label">${escapeHtml(st.label)}</span>`;
+    btn.innerHTML = `<img class="sticker-img" src="${escapeHtml(st.iconUrl)}" alt="" /><span class="st-label">${escapeHtml(st.label)}</span>`;
     btn.addEventListener('click', () => {
       sendAdmin('host_chat', { stickerId: st.id });
     });
@@ -872,10 +873,12 @@ function renderHostChat() {
     row.className = 'chat-msg-row' + (m.isHost ? ' is-host' : m.isItemEffect ? ' is-item' : '');
     const role = ROLES[m.role] || ROLES.hardware;
     const dotColor = m.isHost ? '#F47742' : role.color;
-    const name = m.isHost ? '🎤 主持人' : escapeHtml(m.nickname);
+    const name = m.isHost ? '主持人' : escapeHtml(m.nickname);
+    const icUrl = m.stickerIconUrl || '/assets/icons/ui_chat.png';
     row.innerHTML = `
       <span class="role-dot" style="background:${dotColor}; width:8px; height:8px; margin-top:4px; flex-shrink:0;"></span>
-      <div><strong>${name}</strong>：${m.stickerEmoji ? `${m.stickerEmoji} ` : ''}${escapeHtml(m.text)}</div>
+      <img class="ui-icon-sm" src="${escapeHtml(icUrl)}" alt="" style="margin-top:1px;" />
+      <div><strong>${name}</strong>：${escapeHtml(m.text)}</div>
     `;
     listEl.appendChild(row);
   }
