@@ -3,6 +3,13 @@ import { AudioEngine } from './audio.js';
 import { StageRecorder, pickSupportedMimeType } from './recorder.js';
 import { StageRenderer } from './renderer.js';
 import { RealtimeClient } from './transport.js';
+import {
+  loadFirebaseClient,
+  signInWithGooglePopup,
+  handleFirestoreError,
+  OperationType,
+  isEmbeddedPreview,
+} from './firebase-client.js';
 
 const canvas = document.getElementById('stageCanvas');
 const renderer = new StageRenderer(canvas);
@@ -34,6 +41,10 @@ let hostKey = sessionStorage.getItem(`jobs_host_key_${ROOM_CODE}`) || '';
 let lastActSeen = 1;
 let lastPhaseSeen = 'lobby';
 let benchmarkTimer = null;
+let currentHostUser = null;
+let currentIdToken = '';
+let saveAsPublic = false;
+let sessionsUnsub = null;
 
 function formatBytes(b) {
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(0)} KB`;
@@ -68,7 +79,7 @@ const recorder = new StageRecorder(canvas, audio, (st) => {
   }
 });
 
-// 啟動時檢查是否有 IndexedDB 遺留暫存檔
+// 啟動時檢查是否有未匯出的暫存檔
 recorder.checkRecoverableData().then((info) => {
   if (info && info.totalBytes > 0) {
     recoveryBanner.style.display = 'flex';
@@ -87,7 +98,6 @@ document.getElementById('btnRecoverClear').addEventListener('click', async () =>
   recoveryBanner.style.display = 'none';
 });
 
-// 每秒更新錄影計時顯示
 setInterval(() => {
   if (recorder.recording) recorder.emitStatus();
 }, 1000);
@@ -96,11 +106,11 @@ setInterval(() => {
 const client = new RealtimeClient({
   role: 'host',
   roomCode: ROOM_CODE,
-  onStatus: ({ state, mode }) => {
-    const label = state === 'connected' ? `已連線 (${mode.toUpperCase()})` : state === 'reconnecting' ? '重連中…' : '連線中…';
+  onStatus: ({ state }) => {
+    const label = state === 'connected' ? '即時連線中' : state === 'reconnecting' ? '重連中…' : '連線中…';
     connPill.textContent = label;
     if (state === 'connected') {
-      client.send({ type: 'host_connect', roomCode: ROOM_CODE, hostKey });
+      client.send({ type: 'host_connect', roomCode: ROOM_CODE, hostKey, idToken: currentIdToken });
     }
   },
   onMessage: (msg) => {
@@ -124,7 +134,6 @@ const client = new RealtimeClient({
       latestState = msg.state;
       renderer.setState(latestState);
 
-      // 音效與分幕自動錄影切換
       if (prev) {
         if (latestState.act !== lastActSeen) {
           lastActSeen = latestState.act;
@@ -139,7 +148,6 @@ const client = new RealtimeClient({
           if (latestState.phase === 'voting') audio.playSfx('vote');
           if (latestState.phase === 'ended') {
             audio.playSfx('ending');
-            // 結局出現後停留 6 秒再停止錄影匯出最終檔，確保結算復盤卡完整入鏡
             if (recorder.recording) {
               setTimeout(() => {
                 if (recorder.recording && latestState?.phase === 'ended') {
@@ -168,6 +176,125 @@ const client = new RealtimeClient({
 });
 
 client.connect();
+
+// 初始化主持人登入與場次紀錄監聽（僅在登入後查詢自己的場次紀錄）
+async function initHostAuth() {
+  const hostAuthLabel = document.getElementById('hostAuthLabel');
+  const btnSignIn = document.getElementById('btnHostSignIn');
+  const fallbackWrap = document.getElementById('authFallbackWrap');
+  const fallbackLink = document.getElementById('authFallbackLink');
+  const listEl = document.getElementById('savedSessionsList');
+
+  if (isEmbeddedPreview()) {
+    fallbackLink.href = window.location.href;
+    fallbackWrap.style.display = 'block';
+  }
+
+  try {
+    const { auth, db, authMod, fsMod } = await loadFirebaseClient();
+    authMod.onAuthStateChanged(auth, async (user) => {
+      sessionsUnsub?.();
+      sessionsUnsub = null;
+      currentHostUser = user;
+
+      if (!user) {
+        currentIdToken = '';
+        hostAuthLabel.textContent = '尚未登入主持帳號';
+        btnSignIn.textContent = 'Sign in with Google';
+        listEl.innerHTML = '';
+        return;
+      }
+
+      currentIdToken = await user.getIdToken();
+      hostAuthLabel.textContent = `主持人：${user.displayName || user.email || '已登入'}`;
+      btnSignIn.textContent = '登出帳號';
+      client.send({ type: 'host_connect', roomCode: ROOM_CODE, hostKey, idToken: currentIdToken });
+
+      const q = fsMod.query(
+        fsMod.collection(db, 'sessions'),
+        fsMod.where('ownerId', '==', user.uid),
+        fsMod.limit(5)
+      );
+      sessionsUnsub = fsMod.onSnapshot(
+        q,
+        (snap) => {
+          const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          docs.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+          if (!docs.length) {
+            listEl.innerHTML = '<div style="color:var(--ink-muted);">尚無已保存的場次復盤紀錄</div>';
+            return;
+          }
+          listEl.innerHTML = '';
+          for (const s of docs) {
+            const item = document.createElement('div');
+            item.className = 'roster-card';
+            item.innerHTML = `
+              <strong>${escapeHtml(s.endingTitle || s.roomCode)}</strong>
+              <div style="color:var(--ink-muted); font-size:0.74rem;">
+                房號 ${escapeHtml(s.roomCode)} · ${s.playerCount || 0} 人 · 指標 ${s.metrics?.product || 0}/${s.metrics?.survival || 0}/${s.metrics?.team || 0}
+              </div>
+            `;
+            listEl.appendChild(item);
+          }
+        },
+        (err) => handleFirestoreError(auth, err, OperationType.LIST, 'sessions')
+      );
+    });
+
+    btnSignIn.addEventListener('click', async () => {
+      if (currentHostUser) {
+        await authMod.signOut(auth);
+        return;
+      }
+      try {
+        await signInWithGooglePopup();
+      } catch (err) {
+        if (err.needsExternalBrowser) {
+          fallbackLink.href = window.location.href;
+          fallbackWrap.style.display = 'block';
+        }
+        alert('登入未完成：' + (err.message || '請在新分頁開啟以完成 Google 登入'));
+      }
+    });
+  } catch {
+    hostAuthLabel.textContent = '離線模式（僅本機執行）';
+  }
+}
+
+initHostAuth();
+
+document.getElementById('btnTogglePublic').addEventListener('click', (e) => {
+  saveAsPublic = !saveAsPublic;
+  e.currentTarget.textContent = saveAsPublic ? '🌐 分享設定：公開摘要' : '🌐 分享設定：私人';
+});
+
+document.getElementById('btnSaveSession').addEventListener('click', async () => {
+  try {
+    if (!currentHostUser) {
+      const user = await signInWithGooglePopup();
+      if (!user) return;
+      currentHostUser = user;
+    }
+    const token = await currentHostUser.getIdToken();
+    const res = await fetch('/api/sessions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ roomCode: ROOM_CODE, isPublic: saveAsPublic }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '保存失敗');
+    alert('已成功保存本場企管復盤紀錄！');
+  } catch (err) {
+    if (err?.needsExternalBrowser) {
+      document.getElementById('authFallbackLink').href = window.location.href;
+      document.getElementById('authFallbackWrap').style.display = 'block';
+    }
+    alert(err.message || '保存紀錄失敗');
+  }
+});
 
 function sendAdmin(action, extra = {}) {
   client.send({ type: 'admin_action', action, ...extra });
@@ -248,7 +375,6 @@ document.getElementById('rosterList').addEventListener('click', (e) => {
   }
 });
 
-// 頂部控制按鈕
 document.getElementById('btnStartAndRecord').addEventListener('click', async () => {
   audio.ensureInit();
   audio.playSfx('startup');
@@ -299,7 +425,6 @@ document.getElementById('btnToggleSidebar').addEventListener('click', () => {
   document.getElementById('hostWorkspace').classList.toggle('sidebar-collapsed');
 });
 
-// 側邊欄主持按鈕
 document.getElementById('btnLockJoin').addEventListener('click', () => sendAdmin('toggle_lock_join'));
 document.getElementById('btnReissueKey').addEventListener('click', () => sendAdmin('reissue_key'));
 document.getElementById('btnOpenVote').addEventListener('click', () => {
@@ -314,7 +439,6 @@ document.getElementById('btnSpawn8').addEventListener('click', () => sendAdmin('
 document.getElementById('btnSpawn30').addEventListener('click', () => sendAdmin('spawn_bots', { count: 30 }));
 document.getElementById('btnClearBots').addEventListener('click', () => sendAdmin('clear_bots'));
 
-// 錄影壓力測試模式（教室電腦實測 720p Canvas 錄影 ＋ 模擬 30 人走動）
 document.getElementById('btnRecBenchmark').addEventListener('click', async () => {
   if (benchmarkTimer) {
     clearTimeout(benchmarkTimer);
@@ -336,29 +460,4 @@ document.getElementById('btnRecBenchmark').addEventListener('click', async () =>
     benchmarkTimer = null;
     recorder.stopAndExport();
   }, mins * 60_000);
-});
-
-// Firebase 彈窗
-document.getElementById('btnFbConfig').addEventListener('click', () => {
-  document.getElementById('fbJsonInput').value = localStorage.getItem('jobs_rpg_fb_config') || '';
-  document.getElementById('fbModal').classList.remove('hidden');
-});
-document.getElementById('btnFbCancel').addEventListener('click', () => {
-  document.getElementById('fbModal').classList.add('hidden');
-});
-document.getElementById('btnFbSave').addEventListener('click', () => {
-  const txt = document.getElementById('fbJsonInput').value.trim();
-  if (!txt) {
-    localStorage.removeItem('jobs_rpg_fb_config');
-    location.reload();
-    return;
-  }
-  try {
-    const parsed = JSON.parse(txt);
-    if (!parsed.databaseURL) throw new Error('缺少 databaseURL 欄位');
-    localStorage.setItem('jobs_rpg_fb_config', JSON.stringify(parsed));
-    location.reload();
-  } catch (err) {
-    alert('JSON 格式錯誤：' + err.message);
-  }
 });

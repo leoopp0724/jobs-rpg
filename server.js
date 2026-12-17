@@ -1,9 +1,13 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { initializeApp, getApps } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
 import {
   GRID,
   ROLES,
@@ -21,7 +25,21 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const PORT = Number(process.env.PORT || 3000);
+const PORT = Number(process.env.PORT || 8080);
+const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+
+let firebaseConfig = null;
+let adminAuth = null;
+let adminDb = null;
+try {
+  const cfgPath = path.join(__dirname, 'firebase-applet-config.json');
+  firebaseConfig = JSON.parse(fsSync.readFileSync(cfgPath, 'utf-8'));
+  const adminApp = getApps().length ? getApps()[0] : initializeApp({ projectId: firebaseConfig.projectId });
+  adminAuth = getAuth(adminApp);
+  adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
+} catch (err) {
+  console.warn('Firebase Admin init skipped or partial:', err.message);
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -329,6 +347,38 @@ function checkVoteEarlyFinish(room) {
   }
 }
 
+async function saveSessionToFirestore(room, ownerId, isPublic = false) {
+  if (!adminDb) return null;
+  const ending = evaluateEnding({
+    metrics: room.metrics,
+    votes: room.votes,
+    easterEggs: room.discoverers,
+    act: room.act,
+  });
+  const docData = {
+    roomCode: room.code,
+    ownerId,
+    isPublic: Boolean(isPublic),
+    endingId: ending.id,
+    endingTitle: ending.title,
+    metrics: {
+      product: Number(room.metrics.product || 50),
+      survival: Number(room.metrics.survival || 50),
+      team: Number(room.metrics.team || 50),
+    },
+    playerCount: room.players.size,
+    discoverers: room.discoverers.slice(0, 50).map((d) => ({
+      nickname: d.nickname,
+      role: d.role,
+      title: d.title,
+      act: d.act,
+    })),
+    createdAt: new Date().toISOString(),
+  };
+  const ref = await adminDb.collection('sessions').add(docData);
+  return { id: ref.id, ...docData };
+}
+
 function finalizeVote(room) {
   const v = room.votes[room.act];
   if (!v || !v.active) return;
@@ -350,6 +400,13 @@ function finalizeVote(room) {
   } else {
     room.phase = 'ended';
     pushLog(room, '🏁 三幕探索全數完成！已產出企業管理復盤指標與彩蛋表揚名單！', 'act');
+    if (room.ownerUid && !room.savedSessionId) {
+      saveSessionToFirestore(room, room.ownerUid, false)
+        .then((saved) => {
+          if (saved) room.savedSessionId = saved.id;
+        })
+        .catch(() => {});
+    }
   }
   broadcastRoom(room, true);
 }
@@ -737,6 +794,38 @@ setInterval(() => {
   }
 }, 250);
 
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 65536) {
+        reject(new Error('Body too large'));
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch (e) {
+        reject(e);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+async function verifyRequestUser(req) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ') || !adminAuth) return null;
+  const token = authHeader.slice(7).trim();
+  if (!token) return null;
+  try {
+    return await adminAuth.verifyIdToken(token);
+  } catch {
+    return null;
+  }
+}
+
 // HTTP 靜態與 API 服務
 const server = http.createServer(async (req, res) => {
   try {
@@ -759,10 +848,43 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (pathname === '/firebase-applet-config.json') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(firebaseConfig || {}));
+      return;
+    }
+
     if (pathname === '/api/room/create' && req.method === 'POST') {
       const room = createRoom();
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ code: room.code, hostKey: room.hostKey }));
+      return;
+    }
+
+    if (pathname === '/api/sessions' && req.method === 'POST') {
+      const decoded = await verifyRequestUser(req);
+      if (!decoded) {
+        res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: '請先登入 Google 帳號以保存紀錄' }));
+        return;
+      }
+      const body = await readJsonBody(req);
+      const code = String(body.roomCode || 'JOBS01').toUpperCase();
+      const room = rooms.get(code);
+      if (!room) {
+        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: '找不到該場次房間' }));
+        return;
+      }
+      if (room.ownerUid && room.ownerUid !== decoded.uid) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: '無權保存其他主持人的場次紀錄' }));
+        return;
+      }
+      room.ownerUid = room.ownerUid || decoded.uid;
+      const saved = await saveSessionToFirestore(room, decoded.uid, Boolean(body.isPublic));
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, session: saved }));
       return;
     }
 
@@ -802,7 +924,7 @@ wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
 
-  ws.on('message', (raw) => {
+  ws.on('message', async (raw) => {
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -811,7 +933,7 @@ wss.on('connection', (ws) => {
     }
     const now = Date.now();
 
-    // 1. Host 連線或建立房間
+    // 1. Host 連線或建立房間（支援 Firebase Auth ID Token 驗證綁定主持人）
     if (msg.type === 'host_connect') {
       const code = String(msg.roomCode || 'JOBS01').toUpperCase();
       let room = rooms.get(code);
@@ -820,16 +942,32 @@ wss.on('connection', (ws) => {
       }
       ws.roomCode = room.code;
       ws.isHost = true;
-      // 本機同源預設允許該房間首個 Host 或持正確 hostKey 者取得管理權限
-      if (!msg.hostKey || msg.hostKey === room.hostKey || room.code === 'JOBS01') {
+
+      if (msg.idToken && adminAuth) {
+        try {
+          const decoded = await adminAuth.verifyIdToken(String(msg.idToken));
+          ws.authUid = decoded.uid;
+          if (!room.ownerUid) {
+            room.ownerUid = decoded.uid;
+          }
+          if (room.ownerUid === decoded.uid) {
+            ws.isAuthenticatedHost = true;
+          }
+        } catch {
+          // fallback below if not owner-locked
+        }
+      }
+      if (!room.ownerUid && (!msg.hostKey || msg.hostKey === room.hostKey || room.code === 'JOBS01')) {
         ws.isAuthenticatedHost = true;
       }
+
       sendJson(ws, {
         type: 'host_ready',
         roomCode: room.code,
         hostKey: room.hostKey,
+        ownerBound: Boolean(room.ownerUid),
         state: buildPublicRoomState(room),
-        roster: buildAdminRoster(room),
+        roster: ws.isAuthenticatedHost ? buildAdminRoster(room) : [],
       });
       return;
     }
@@ -1261,6 +1399,6 @@ setInterval(() => {
   }
 }, 20_000);
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   console.log(`Jobs RPG Server listening on http://localhost:${PORT}`);
 });

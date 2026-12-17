@@ -101,6 +101,13 @@
             <span id="achProgress" class="mono" style="font-size:0.8rem; font-weight:800;">0/2</span>
           </div>
           <div id="achList" class="ach-list"></div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:4px;">
+            <span id="mobileAuthStatus" style="font-size:0.74rem; color:var(--ink-muted);">登入後可保存本場個人徽章紀錄</span>
+            <button id="btnSaveMyAch" class="btn btn-sm btn-blue">💾 保存個人成就</button>
+          </div>
+          <div id="mobileAuthFallback" style="display:none; font-size:0.76rem;">
+            <a id="mobileAuthFallbackLink" href="#" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>
+          </div>
         </div>
       </section>
     </main>
@@ -128,7 +135,6 @@
     </div>
   </div>
 
-  <script src="/js/firebase-config.js"></script>
   <script type="module" src="/js/mobile.js"></script>
 </body>
 </html>

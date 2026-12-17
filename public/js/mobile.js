@@ -1,6 +1,13 @@
 import { GRID, ROLES, ACTS } from './game-data.js';
 import { sanitizeNickname, splitGraphemes } from './profanity.js';
 import { RealtimeClient } from './transport.js';
+import {
+  loadFirebaseClient,
+  signInWithGooglePopup,
+  handleFirestoreError,
+  OperationType,
+  isEmbeddedPreview,
+} from './firebase-client.js';
 
 const params = new URLSearchParams(location.search);
 const inRoom = document.getElementById('inRoom');
@@ -446,3 +453,69 @@ window.addEventListener('keydown', (e) => {
 setInterval(() => {
   if (latestState?.phase === 'voting') renderVotePanel();
 }, 1000);
+
+// 個人成就雲端保存（延遲登入：點擊保存時觸發 Google 登入，並僅在登入後讀取個人成就文件）
+let mobileFbUser = null;
+(async function initMobileAchievementsAuth() {
+  const statusEl = document.getElementById('mobileAuthStatus');
+  const fallbackWrap = document.getElementById('mobileAuthFallback');
+  const fallbackLink = document.getElementById('mobileAuthFallbackLink');
+  if (isEmbeddedPreview()) {
+    fallbackLink.href = window.location.href;
+    fallbackWrap.style.display = 'block';
+  }
+  try {
+    const { auth, db, authMod, fsMod } = await loadFirebaseClient();
+    authMod.onAuthStateChanged(auth, async (user) => {
+      mobileFbUser = user;
+      if (!user) {
+        statusEl.textContent = '登入後可保存本場個人徽章紀錄';
+        return;
+      }
+      statusEl.textContent = `已登入：${user.displayName || user.email || '探險者'}`;
+      try {
+        const snap = await fsMod.getDoc(fsMod.doc(db, 'user_achievements', user.uid));
+        if (snap.exists()) {
+          const prevCount = (snap.data()?.achievements || []).length;
+          statusEl.textContent = `已連結雲端徽章庫（已存 ${prevCount} 項）`;
+        }
+      } catch (err) {
+        handleFirestoreError(auth, err, OperationType.GET, `user_achievements/${user.uid}`);
+      }
+    });
+
+    document.getElementById('btnSaveMyAch').addEventListener('click', async () => {
+      const me = latestState?.players?.find((p) => p.uid === myUid);
+      if (!me) {
+        showToast('請先加入房間後再保存個人成就！', 'warn');
+        return;
+      }
+      try {
+        let user = mobileFbUser || auth.currentUser;
+        if (!user) {
+          user = await signInWithGooglePopup();
+          if (!user) return;
+        }
+        const payload = {
+          uid: user.uid,
+          nickname: String(me.nickname || '探險者').slice(0, 16),
+          role: me.role || 'hardware',
+          achievements: Array.from(new Set(me.achievements || [])).slice(0, 20),
+          eggsFound: Array.from(new Set(me.eggsFound || [])).slice(0, 20),
+          updatedAt: new Date().toISOString(),
+        };
+        await fsMod.setDoc(fsMod.doc(db, 'user_achievements', user.uid), payload);
+        showToast('已成功保存你的職能個人成就至雲端帳號！', 'good');
+      } catch (err) {
+        if (err?.needsExternalBrowser) {
+          fallbackLink.href = window.location.href;
+          fallbackWrap.style.display = 'block';
+        }
+        showToast('保存失敗：' + (err.message || '請於瀏覽器完成 Google 登入'), 'error');
+      }
+    });
+  } catch {
+    statusEl.textContent = '目前僅於本場記錄成就';
+  }
+})();
+

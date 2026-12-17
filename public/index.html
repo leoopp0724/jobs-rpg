@@ -33,7 +33,7 @@
       </div>
     </header>
 
-    <!-- IndexedDB 異常中斷自動搶救提示條 -->
+    <!-- 異常中斷自動搶救提示條 -->
     <div id="recoveryBanner" class="recovery-banner" style="display: none;">
       <span id="recoveryText">💾 偵測到上次未匯出的錄影暫存檔！</span>
       <div style="display:flex; gap:8px;">
@@ -56,7 +56,23 @@
       <aside id="adminSidebar" class="admin-sidebar">
         <div class="admin-notice">
           <strong>🛡 隱形主持控制台（絕不入鏡）</strong><br />
-          此面板不會出現在 Canvas 錄影畫面中。完整學號僅供您在此核對與除名，絕不顯示於大螢幕或影片。
+          此面板不會出現在主舞台錄影畫面中。完整學號僅供您在此核對與除名，絕不顯示於大螢幕或影片。
+        </div>
+
+        <div class="panel-section">
+          <h2>👤 主持人帳號與場次紀錄</h2>
+          <div id="hostAuthRow" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <span id="hostAuthLabel" style="font-size:0.8rem; color:var(--ink-muted);">尚未登入主持帳號</span>
+            <button id="btnHostSignIn" class="btn btn-sm btn-blue">Sign in with Google</button>
+          </div>
+          <div id="authFallbackWrap" style="display:none; font-size:0.78rem;">
+            <a id="authFallbackLink" href="#" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>
+          </div>
+          <div class="btn-grid">
+            <button id="btnSaveSession" class="btn btn-sm btn-sage">💾 保存本場復盤紀錄</button>
+            <button id="btnTogglePublic" class="btn btn-sm">🌐 分享設定：私人</button>
+          </div>
+          <div id="savedSessionsList" style="display:flex; flex-direction:column; gap:5px; font-size:0.78rem;"></div>
         </div>
 
         <div class="panel-section">
@@ -85,31 +101,10 @@
           <input id="rosterSearch" class="input-text" type="search" placeholder="搜尋 4 字暱稱或學號…" />
           <div id="rosterList" class="roster-list"></div>
         </div>
-
-        <div class="panel-section">
-          <h2>☁️ 雲端設定（純靜態 Firebase 選用）</h2>
-          <button id="btnFbConfig" class="btn btn-sm">設定 Firebase RTDB JSON</button>
-        </div>
       </aside>
     </main>
   </div>
 
-  <!-- Firebase 選用設定彈窗 -->
-  <div id="fbModal" class="modal-backdrop hidden">
-    <div class="modal-card">
-      <h2 style="margin:0;">設定 Firebase RTDB（純靜態部署選用）</h2>
-      <p style="margin:0; font-size:0.85rem; color:var(--ink-muted);">
-        若您正在使用本機或 Render/Cloud Run 伺服器，無須填寫即可直接連線。若部署於純靜態空間（Vercel/GitHub Pages），請貼上 Firebase config JSON：
-      </p>
-      <textarea id="fbJsonInput" rows="7" class="input-text mono" placeholder='{"apiKey":"...","databaseURL":"https://...-default-rtdb.firebasedatabase.app","projectId":"..."}'></textarea>
-      <div style="display:flex; justify-content:flex-end; gap:8px;">
-        <button id="btnFbCancel" class="btn">關閉</button>
-        <button id="btnFbSave" class="btn btn-primary">儲存並套用</button>
-      </div>
-    </div>
-  </div>
-
-  <script src="/js/firebase-config.js"></script>
   <script type="module" src="/js/host.js"></script>
 </body>
 </html>

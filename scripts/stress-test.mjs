@@ -2,7 +2,7 @@ import WebSocket from 'ws';
 import assert from 'node:assert/strict';
 import { ACTS } from '../public/js/game-data.js';
 
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 8080;
 const WS_URL = `ws://localhost:${PORT}/ws`;
 const ROOM_CODE = `ST${Date.now().toString(36).slice(-5).toUpperCase()}`;
 
