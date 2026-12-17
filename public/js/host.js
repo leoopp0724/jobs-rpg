@@ -147,8 +147,18 @@ const client = new RealtimeClient({
       lastActSeen = latestState.act;
       lastPhaseSeen = latestState.phase;
       lastBeatIdSeen = latestState.storyBeat?.id || '';
+      if (Array.isArray(msg.saveHistory) && msg.saveHistory.length) {
+        for (const s of msg.saveHistory.slice().reverse()) {
+          upsertSaveSlot(s, false);
+        }
+      }
       renderRoster();
       updateAdminButtons();
+      return;
+    }
+
+    if (msg.type === 'auto_save' && msg.save) {
+      upsertSaveSlot(msg.save, true);
       return;
     }
 
@@ -158,6 +168,24 @@ const client = new RealtimeClient({
       renderer.setState(latestState);
 
       if (prev) {
+        const beat = latestState.storyBeat;
+        const isNewBeat = Boolean(beat?.id && beat.id !== lastBeatIdSeen);
+        const isSaveLoad = isNewBeat && String(beat.badge || '').includes('讀取 RPG 存檔');
+
+        if (isSaveLoad) {
+          lastActSeen = latestState.act;
+          lastPhaseSeen = latestState.phase;
+          lastBeatIdSeen = beat.id;
+          audio.startBgm(latestState.act);
+          if (recorder.recording) {
+            const hold = latestState.phase === 'voting' || latestState.phase === 'act_complete' || latestState.phase === 'ended';
+            recorder.setPhaseHold(hold, beat.title);
+            recorder.captureStoryBeat(5800, beat.title);
+          }
+          updateAdminButtons();
+          return;
+        }
+
         if (latestState.act !== lastActSeen) {
           lastActSeen = latestState.act;
           audio.startBgm(latestState.act);
@@ -189,8 +217,7 @@ const client = new RealtimeClient({
           }
         }
 
-        const beat = latestState.storyBeat;
-        if (beat?.id && beat.id !== lastBeatIdSeen) {
+        if (isNewBeat) {
           lastBeatIdSeen = beat.id;
           recorder.captureStoryBeat(5800, beat.title);
         }
@@ -344,6 +371,11 @@ function updateAdminButtons() {
   btnLock.textContent = latestState.lockedJoin ? '🔓 開放進房' : '🔒 鎖定進房';
   const btnVote = document.getElementById('btnOpenVote');
   btnVote.textContent = latestState.phase === 'voting' ? '✅ 提前結算投票' : '🗳 開啟本幕投票';
+  const endBanner = document.getElementById('endingSaveBanner');
+  if (endBanner) {
+    endBanner.style.display = latestState.phase === 'ended' ? 'flex' : 'none';
+  }
+  renderSaveBook();
 }
 
 function renderRoster() {
@@ -507,3 +539,283 @@ document.getElementById('btnRecBenchmark').addEventListener('click', async () =>
     recorder.stopAndExport();
   }, mins * 60_000);
 });
+
+// ================= RPG 自動分歧存檔 / 讀檔 / 清除系統 =================
+const SAVE_STORAGE_KEY = `jobs_rpg_saves_${ROOM_CODE}`;
+const SAVE_CLEARED_KEY = `jobs_rpg_saves_cleared_${ROOM_CODE}`;
+let lastClearedAt = Number(localStorage.getItem(SAVE_CLEARED_KEY) || 0);
+let saveNoticeTimer = null;
+const clearArmTimers = new WeakMap();
+
+function formatSaveClock(ts) {
+  try {
+    return new Date(ts).toLocaleTimeString('zh-TW', { hour12: false });
+  } catch {
+    return '';
+  }
+}
+
+function loadSaveSlotsFromStorage() {
+  try {
+    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+let saveSlots = loadSaveSlotsFromStorage();
+
+function showSaveNotice(text) {
+  const pill = document.getElementById('saveNotice');
+  if (pill) {
+    pill.textContent = text;
+    pill.style.display = 'inline-block';
+    clearTimeout(saveNoticeTimer);
+    saveNoticeTimer = setTimeout(() => {
+      pill.style.display = 'none';
+    }, 4200);
+  }
+  const btn = document.getElementById('btnOpenSaves');
+  if (btn) {
+    btn.classList.add('is-flash');
+    setTimeout(() => btn.classList.remove('is-flash'), 1200);
+  }
+}
+
+function findQuickBranchSave() {
+  return (
+    saveSlots.find((s) => s.isBranchVote) ||
+    saveSlots.find((s) => s.phase !== 'ended') ||
+    saveSlots[0] ||
+    null
+  );
+}
+
+function buildSaveCardElement(save, compact = false) {
+  const card = document.createElement('div');
+  const cardClasses = ['save-slot-card'];
+  if (save.isBranchVote) cardClasses.push('is-branch');
+  else if (save.phase === 'ended') cardClasses.push('is-ending');
+  card.className = cardClasses.join(' ');
+
+  const actLabel = `ACT ${save.act || 1}`;
+  const pathText = Array.isArray(save.votesSummary) && save.votesSummary.length > 0
+    ? `分支紀錄：${save.votesSummary.join(' · ')}`
+    : '主線起點';
+  const m = save.metrics || { product: 50, survival: 50, team: 50 };
+
+  if (compact) {
+    card.innerHTML = `
+      <div class="save-slot-head">
+        <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
+          <span class="save-tag act-pill">${actLabel}</span>
+          ${save.isBranchVote ? '<span class="save-tag branch-pill">🌿 分歧點</span>' : ''}
+          <strong style="font-size:0.8rem;">${escapeHtml(save.title)}</strong>
+        </div>
+        <span class="mono" style="font-size:0.7rem; color:var(--ink-muted);">${formatSaveClock(save.savedAt)}</span>
+      </div>
+      <div class="save-metrics-row">
+        <span>${escapeHtml(pathText)}｜指標 ${m.product}/${m.survival}/${m.team}</span>
+        <div style="display:flex; gap:5px;">
+          <button type="button" class="btn btn-sm btn-blue" data-save-act="load" data-save-id="${escapeHtml(save.id)}">📂 讀檔</button>
+          <button type="button" class="btn btn-sm" data-save-act="delete" data-save-id="${escapeHtml(save.id)}">🗑</button>
+        </div>
+      </div>
+    `;
+    return card;
+  }
+
+  card.innerHTML = `
+    <div class="save-slot-head">
+      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <span class="save-tag act-pill">${actLabel}</span>
+        <span class="save-tag ${save.isBranchVote ? 'branch-pill' : ''}">${escapeHtml(save.badge || (save.auto ? '自動存檔' : '手動存檔'))}</span>
+        <span class="save-tag">${escapeHtml(pathText)}</span>
+      </div>
+      <span class="mono" style="font-size:0.76rem; color:var(--ink-muted);">${formatSaveClock(save.savedAt)}</span>
+    </div>
+    <div>
+      <strong style="font-size:0.95rem;">${escapeHtml(save.title)}</strong>
+      ${save.subtitle ? `<div style="font-size:0.8rem; color:var(--ink-muted); margin-top:2px;">${escapeHtml(save.subtitle)}</div>` : ''}
+    </div>
+    <div class="save-metrics-row">
+      <span class="mono">產品 ${m.product} · 商業 ${m.survival} · 團隊 ${m.team} · 彩蛋 ${(save.discoverers || []).length}</span>
+      <div style="display:flex; gap:7px;">
+        <button type="button" class="btn btn-sm btn-primary" data-save-act="load" data-save-id="${escapeHtml(save.id)}">📂 讀取此分支進度</button>
+        <button type="button" class="btn btn-sm" data-save-act="delete" data-save-id="${escapeHtml(save.id)}">🗑 刪除此檔</button>
+      </div>
+    </div>
+  `;
+  return card;
+}
+
+function renderSaveBook() {
+  const countStr = String(saveSlots.length);
+  const badgeEl = document.getElementById('saveCountBadge');
+  const sideCountEl = document.getElementById('sidebarSaveCount');
+  const modalStatsEl = document.getElementById('modalSaveStats');
+  if (badgeEl) badgeEl.textContent = countStr;
+  if (sideCountEl) sideCountEl.textContent = countStr;
+  if (modalStatsEl) modalStatsEl.textContent = `共 ${countStr} 個存檔紀錄點`;
+
+  const sideList = document.getElementById('sidebarSaveList');
+  if (sideList) {
+    sideList.innerHTML = '';
+    if (saveSlots.length === 0) {
+      sideList.innerHTML = '<div style="font-size:0.76rem; color:var(--ink-muted); padding:4px 0;">尚無分支存檔，開始遊戲後將自動存檔。</div>';
+    } else {
+      for (const s of saveSlots.slice(0, 6)) {
+        sideList.appendChild(buildSaveCardElement(s, true));
+      }
+    }
+  }
+
+  const modalEmpty = document.getElementById('modalSaveEmpty');
+  const modalList = document.getElementById('modalSaveList');
+  if (modalEmpty && modalList) {
+    modalEmpty.style.display = saveSlots.length === 0 ? 'block' : 'none';
+    modalList.innerHTML = '';
+    for (const s of saveSlots) {
+      modalList.appendChild(buildSaveCardElement(s, false));
+    }
+  }
+
+  const quickBtn = document.getElementById('btnEndQuickLoadBranch');
+  if (quickBtn) {
+    const quickTarget = findQuickBranchSave();
+    quickBtn.disabled = !quickTarget;
+    quickBtn.textContent = quickTarget?.isBranchVote
+      ? `⏪ 回到第 ${quickTarget.act} 幕分支抉擇前`
+      : '⏪ 讀取最近存檔重玩';
+  }
+}
+
+function persistSaveSlots(nextList) {
+  saveSlots = nextList.slice(0, 24);
+  try {
+    localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(saveSlots));
+  } catch {
+    // 忽略本機空間不足
+  }
+  renderSaveBook();
+}
+
+function upsertSaveSlot(save, announce = true) {
+  if (!save || !save.id) return;
+  if (save.auto && Number(save.savedAt || 0) <= lastClearedAt) return;
+  const next = saveSlots.slice();
+  const existingIdx = next.findIndex((s) => s.id === save.id);
+  if (existingIdx >= 0) {
+    next[existingIdx] = save;
+  } else {
+    if (save.auto && save.branchKey) {
+      const sameKeyIdx = next.findIndex((s) => s.auto && s.branchKey === save.branchKey);
+      if (sameKeyIdx >= 0) next.splice(sameKeyIdx, 1);
+    }
+    next.unshift(save);
+  }
+  persistSaveSlots(next);
+  if (announce) {
+    showSaveNotice(`💾 已${save.auto ? '自動' : '手動'}存檔：${save.title}`);
+  }
+}
+
+function loadSaveById(saveId) {
+  const target = saveSlots.find((s) => s.id === saveId);
+  if (!target) return;
+  document.getElementById('saveModal')?.classList.add('hidden');
+  audio.ensureInit();
+  audio.startBgm(target.act || 1);
+  sendAdmin('load_save', { snapshot: target });
+  showSaveNotice(`📂 正在讀檔回到：${target.title}`);
+}
+
+function deleteSaveById(saveId) {
+  const next = saveSlots.filter((s) => s.id !== saveId);
+  persistSaveSlots(next);
+  sendAdmin('delete_save', { saveId });
+  showSaveNotice('🗑 已刪除該筆存檔');
+}
+
+function armOrExecuteClearAll(btn) {
+  if (saveSlots.length === 0) {
+    showSaveNotice('目前沒有任何可清除的存檔');
+    return;
+  }
+  if (btn.dataset.armed === '1') {
+    const prevTimer = clearArmTimers.get(btn);
+    if (prevTimer) clearTimeout(prevTimer);
+    delete btn.dataset.armed;
+    if (btn.dataset.origText) btn.textContent = btn.dataset.origText;
+
+    lastClearedAt = Date.now();
+    try {
+      localStorage.setItem(SAVE_CLEARED_KEY, String(lastClearedAt));
+      localStorage.removeItem(SAVE_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    persistSaveSlots([]);
+    sendAdmin('clear_saves');
+    showSaveNotice('🧹 已清除全部 RPG 存檔紀錄！');
+    return;
+  }
+
+  btn.dataset.origText = btn.textContent;
+  btn.textContent = '⚠ 再按一次確認清除全部';
+  btn.dataset.armed = '1';
+  const t = setTimeout(() => {
+    delete btn.dataset.armed;
+    if (btn.dataset.origText) btn.textContent = btn.dataset.origText;
+  }, 4000);
+  clearArmTimers.set(btn, t);
+}
+
+function openSaveModal() {
+  renderSaveBook();
+  document.getElementById('saveModal')?.classList.remove('hidden');
+}
+
+function closeSaveModal() {
+  document.getElementById('saveModal')?.classList.add('hidden');
+}
+
+document.getElementById('btnOpenSaves')?.addEventListener('click', openSaveModal);
+document.getElementById('btnSidebarOpenSaves')?.addEventListener('click', openSaveModal);
+document.getElementById('btnEndOpenSaves')?.addEventListener('click', openSaveModal);
+document.getElementById('btnSaveModalClose')?.addEventListener('click', closeSaveModal);
+document.getElementById('saveModal')?.addEventListener('click', (e) => {
+  if (e.target?.id === 'saveModal') closeSaveModal();
+});
+
+document.getElementById('btnManualSave')?.addEventListener('click', () => sendAdmin('manual_save'));
+document.getElementById('btnModalManualSave')?.addEventListener('click', () => sendAdmin('manual_save'));
+document.getElementById('btnClearAllSaves')?.addEventListener('click', (e) => armOrExecuteClearAll(e.currentTarget));
+document.getElementById('btnModalClearAll')?.addEventListener('click', (e) => armOrExecuteClearAll(e.currentTarget));
+document.getElementById('btnEndClearSaves')?.addEventListener('click', (e) => armOrExecuteClearAll(e.currentTarget));
+
+document.getElementById('btnEndQuickLoadBranch')?.addEventListener('click', () => {
+  const target = findQuickBranchSave();
+  if (target) loadSaveById(target.id);
+  else openSaveModal();
+});
+
+document.getElementById('btnEndResetRoom')?.addEventListener('click', () => {
+  sendAdmin('reset_room');
+});
+
+for (const containerId of ['sidebarSaveList', 'modalSaveList']) {
+  document.getElementById(containerId)?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-save-act]');
+    if (!btn) return;
+    const act = btn.dataset.saveAct;
+    const saveId = btn.dataset.saveId;
+    if (act === 'load') loadSaveById(saveId);
+    else if (act === 'delete') deleteSaveById(saveId);
+  });
+}
+
+renderSaveBook();
+

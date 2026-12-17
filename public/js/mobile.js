@@ -33,6 +33,7 @@ let myRole = null;
 let latestState = null;
 let myPickedVote = null;
 let triviaTimerId = null;
+let lastBeatIdSeen = '';
 
 // 記憶上次進房資訊方便斷線自動填回
 inRoom.value = localStorage.getItem('jobs_rpg_last_room') || inRoom.value;
@@ -152,8 +153,19 @@ function handleServerMessage(msg) {
 
   if (msg.type === 'state') {
     const prevAct = latestState?.act;
+    const prevPhase = latestState?.phase;
     latestState = msg.state;
-    if (prevAct && prevAct !== latestState.act) {
+    const beat = latestState.storyBeat;
+    const isNewBeat = Boolean(beat?.id && beat.id !== lastBeatIdSeen);
+    if (isNewBeat) lastBeatIdSeen = beat.id;
+
+    if (latestState.phase !== 'voting' || (prevPhase !== 'voting' && latestState.phase === 'voting')) {
+      myPickedVote = null;
+    }
+    if (isNewBeat && String(beat.badge || '').includes('讀取 RPG 存檔')) {
+      myPickedVote = null;
+      showToast(`💾 主持人已讀檔！回到「${beat.title}」分支點`, 'good');
+    } else if (prevAct && prevAct !== latestState.act) {
       myPickedVote = null;
       showToast(`🎬 已進入第 ${latestState.act} 幕！繼續探索新地圖吧！`, 'good');
     }

@@ -254,7 +254,95 @@ async function run() {
 
   soloPlayer.close();
   soloHost.close();
-  console.log('🎉 全部 40 人壓力測試、智慧隊友協力與單人模式驗證完美通過！');
+
+  // 10. 驗證 RPG 分支自動存檔、破關讀檔回到分歧點改選路線、手動存檔與清除存檔
+  const saveRoom = `SV${Date.now().toString(36).slice(-5).toUpperCase()}`;
+  const svHost = await connectWs();
+  const capturedSaves = [];
+  svHost.on('message', (raw) => {
+    const m = JSON.parse(raw.toString());
+    if (m.type === 'auto_save' && m.save) capturedSaves.push(m.save);
+  });
+  const svReadyP = waitForMsg(svHost, (m) => m.type === 'host_ready');
+  svHost.send(JSON.stringify({ type: 'host_connect', roomCode: saveRoom }));
+  await svReadyP;
+
+  const svPlayer = await connectWs();
+  const svJoinedP = waitForMsg(svPlayer, (m) => m.type === 'joined');
+  svPlayer.send(JSON.stringify({
+    type: 'player_join',
+    roomCode: saveRoom,
+    studentId: 'B11207777',
+    nickname: '存檔測',
+    deviceToken: 'dev_save_tester',
+    preferredRole: 'strategy',
+  }));
+  await svJoinedP;
+
+  const saveAct1P = waitForMsg(svHost, (m) => m.type === 'auto_save' && m.save.act === 1);
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'start_game' }));
+  await saveAct1P;
+
+  const saveAct2P = waitForMsg(svHost, (m) => m.type === 'auto_save' && m.save.act === 2);
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'next_act' }));
+  await saveAct2P;
+
+  // 在第 2 幕微軟談判開啟投票 -> 應自動產生「分支抉擇點」存檔
+  const vote2BranchP = waitForMsg(svHost, (m) => m.type === 'auto_save' && m.save.isBranchVote && m.save.act === 2);
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'open_vote' }));
+  const vote2Branch = (await vote2BranchP).save;
+  assert.equal(vote2Branch.phase, 'voting');
+
+  // 路線 1：先拒絕微軟 (B)，直衝破關看《Windows 全宇宙》結局
+  svPlayer.send(JSON.stringify({ type: 'player_vote', option: 'B' }));
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'close_vote' }));
+  await waitForMsg(svHost, (m) => m.type === 'state' && m.state.phase === 'act_complete');
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'next_act' }));
+  await waitForMsg(svHost, (m) => m.type === 'state' && m.state.act === 3);
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'open_vote' }));
+  await waitForMsg(svHost, (m) => m.type === 'state' && m.state.phase === 'voting');
+  svPlayer.send(JSON.stringify({ type: 'player_vote', option: 'B' }));
+  const saveEndP = waitForMsg(svHost, (m) => m.type === 'auto_save' && m.save.phase === 'ended');
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'close_vote' }));
+  const endSaveMsg = await saveEndP;
+  assert.ok(endSaveMsg.save.title.includes('Windows'));
+
+  // 破關後讀檔回到「第 2 幕微軟談判抉擇前」改選 A，驗證路線可切換且另存新分支
+  const loadedVote2P = waitForMsg(
+    svHost,
+    (m) => m.type === 'state' && m.state.act === 2 && m.state.phase === 'voting' && m.state.storyBeat?.badge?.includes('讀取 RPG 存檔')
+  );
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'load_save', snapshot: vote2Branch }));
+  const loadedState = await loadedVote2P;
+  assert.equal(loadedState.state.currentVote?.active, true);
+  assert.equal(loadedState.state.currentVote?.winner, null);
+
+  const choseAP = waitForMsg(svHost, (m) => m.type === 'auto_save' && m.save.branchKey.includes('act2_chose_A'));
+  svPlayer.send(JSON.stringify({ type: 'player_vote', option: 'A' }));
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'close_vote' }));
+  await choseAP;
+
+  // 驗證手動存檔與清除全部存檔
+  const manP = waitForMsg(svHost, (m) => m.type === 'auto_save' && m.save.auto === false);
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'manual_save', label: '講者手動標記' }));
+  const manSave = (await manP).save;
+  assert.equal(manSave.title, '講者手動標記');
+
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'delete_save', saveId: manSave.id }));
+  svHost.send(JSON.stringify({ type: 'admin_action', action: 'clear_saves' }));
+  await waitForMsg(svHost, (m) => m.type === 'state');
+
+  const svHost2 = await connectWs();
+  const sv2ReadyP = waitForMsg(svHost2, (m) => m.type === 'host_ready');
+  svHost2.send(JSON.stringify({ type: 'host_connect', roomCode: saveRoom }));
+  const sv2Ready = await sv2ReadyP;
+  assert.equal((sv2Ready.saveHistory || []).length, 0);
+  console.log('✅ RPG 分支自動存檔、破關讀檔切換路線、手動存檔與清除存檔驗證通過');
+
+  svHost2.close();
+  svPlayer.close();
+  svHost.close();
+  console.log('🎉 全部 40 人壓力測試、智慧隊友協力、單人模式與 RPG 存讀檔驗證完美通過！');
 }
 
 run().catch((err) => {

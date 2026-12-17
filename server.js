@@ -104,6 +104,7 @@ function createRoom(requestedCode) {
     metrics: { product: 50, survival: 50, team: 50 },
     votes: {}, // actNum -> { active, startedAt, endsAt, counts: {A,B}, voters: Map<uid,opt>, winner }
     discoverers: [], // [{ uid, nickname, role, title, act, at }]
+    saveHistory: [], // RPG 自動/手動分支存檔紀錄
     storyBeat: null, // { id, badge, title, detail, actor, at }
     logs: [
       { id: 'init', text: '展示廳已開啟！請用手機掃描 QR Code 輸入學號與 4 字內短暱稱進房。', tone: 'info', at: now },
@@ -142,6 +143,194 @@ function setStoryBeat(room, { badge, title, detail, actor = '' }) {
     actor: String(actor || ''),
     at: Date.now(),
   };
+}
+
+function serializeRoomSnapshot(room, meta = {}) {
+  const now = Date.now();
+  const actDef = ACTS[room.act] || ACTS[1];
+  const soloMode = countActiveHumans(room) <= 1;
+  const effectiveLockMs = soloMode
+    ? Math.min(10_000, room.actLockSeconds * 1000)
+    : room.actLockSeconds * 1000;
+  const remainingLockSec = Math.max(0, Math.ceil((room.actStartedAt + effectiveLockMs - now) / 1000));
+
+  const votesObj = {};
+  const votesSummary = [];
+  for (const actNum of [1, 2, 3]) {
+    const v = room.votes[actNum];
+    if (!v) continue;
+    votesObj[actNum] = {
+      active: Boolean(v.active),
+      counts: { A: Number(v.counts?.A || 0), B: Number(v.counts?.B || 0) },
+      winner: v.winner || null,
+      voters: v.voters instanceof Map ? Array.from(v.voters.entries()) : [],
+    };
+    if (v.winner) votesSummary.push(`${actNum}${v.winner}`);
+  }
+
+  const playersMeta = [];
+  for (const p of room.players.values()) {
+    if (p.isBot) continue;
+    playersMeta.push({
+      uid: p.uid,
+      studentId: p.studentId,
+      role: p.role,
+      c: p.c,
+      r: p.r,
+      holdingItem: p.holdingItem || null,
+      achievements: Array.from(p.achievements || []),
+      eggsFound: Array.from(p.eggsFound || []),
+    });
+  }
+
+  const pathTag = votesSummary.length ? votesSummary.join('-') : 'start';
+  const rawKey = meta.branchKey || `act${room.act}_${room.phase}`;
+  const branchKey = meta.auto === false
+    ? `manual_${now}_${crypto.randomBytes(2).toString('hex')}`
+    : `${pathTag}__${rawKey}`;
+
+  return {
+    id: `sav_${now}_${crypto.randomBytes(3).toString('hex')}`,
+    version: 1,
+    savedAt: now,
+    auto: meta.auto !== false,
+    branchKey,
+    isBranchVote: Boolean(meta.isBranchVote),
+    badge: String(meta.badge || `第 ${room.act} 幕存檔`),
+    title: String(meta.title || actDef.title),
+    subtitle: String(meta.subtitle || ''),
+    votesSummary,
+    act: room.act,
+    phase: room.phase,
+    actLockSeconds: meta.actLockSeconds !== undefined ? Number(meta.actLockSeconds) : remainingLockSec,
+    unlockedGates: Array.from(room.unlockedGates),
+    solvedNodes: Array.from(room.solvedNodes),
+    deliveredItems: Array.from(room.deliveredItems),
+    chargeProgress: JSON.parse(JSON.stringify(room.chargeProgress || {})),
+    metrics: {
+      product: Number(room.metrics.product ?? 50),
+      survival: Number(room.metrics.survival ?? 50),
+      team: Number(room.metrics.team ?? 50),
+    },
+    votes: votesObj,
+    discoverers: (room.discoverers || []).slice(0, 40),
+    storyBeat: room.storyBeat ? { ...room.storyBeat } : null,
+    playersMeta,
+  };
+}
+
+function emitAutoSave(room, meta = {}) {
+  const save = serializeRoomSnapshot(room, meta);
+  if (!room.saveHistory) room.saveHistory = [];
+  if (save.auto && save.branchKey) {
+    room.saveHistory = room.saveHistory.filter((s) => !(s.auto && s.branchKey === save.branchKey));
+  }
+  room.saveHistory.unshift(save);
+  if (room.saveHistory.length > 24) room.saveHistory.length = 24;
+
+  const msg = JSON.stringify({ type: 'auto_save', save });
+  for (const client of wss.clients) {
+    if (client.readyState === 1 && client.roomCode === room.code && client.isHost && client.isAuthenticatedHost) {
+      client.send(msg);
+    }
+  }
+  return save;
+}
+
+function restoreRoomFromSnapshot(room, snap) {
+  if (!snap || typeof snap !== 'object') return false;
+  const now = Date.now();
+  const targetAct = [1, 2, 3].includes(Number(snap.act)) ? Number(snap.act) : 1;
+  const allowedPhases = new Set(['playing', 'voting', 'act_complete', 'ended']);
+  const targetPhase = allowedPhases.has(snap.phase) ? snap.phase : 'playing';
+
+  room.act = targetAct;
+  room.phase = targetPhase;
+  room.actStartedAt = now;
+  room.actLockSeconds = Math.max(0, Math.min(120, Number(snap.actLockSeconds ?? 0)));
+  room.unlockedGates = new Set(Array.isArray(snap.unlockedGates) ? snap.unlockedGates : []);
+  room.solvedNodes = new Set(Array.isArray(snap.solvedNodes) ? snap.solvedNodes : []);
+  room.deliveredItems = new Set(Array.isArray(snap.deliveredItems) ? snap.deliveredItems : []);
+  room.chargeProgress = snap.chargeProgress && typeof snap.chargeProgress === 'object'
+    ? JSON.parse(JSON.stringify(snap.chargeProgress))
+    : {};
+  room.metrics = {
+    product: clampMetric(Number(snap.metrics?.product ?? 50)),
+    survival: clampMetric(Number(snap.metrics?.survival ?? 50)),
+    team: clampMetric(Number(snap.metrics?.team ?? 50)),
+  };
+  room.discoverers = Array.isArray(snap.discoverers) ? snap.discoverers.slice(0, 40) : [];
+
+  room.votes = {};
+  if (snap.votes && typeof snap.votes === 'object') {
+    for (const actNum of [1, 2, 3]) {
+      const sv = snap.votes[actNum] || snap.votes[String(actNum)];
+      if (!sv) continue;
+      room.votes[actNum] = {
+        active: false,
+        startedAt: now,
+        endsAt: now,
+        counts: { A: Number(sv.counts?.A || 0), B: Number(sv.counts?.B || 0) },
+        voters: new Map(Array.isArray(sv.voters) ? sv.voters : []),
+        winner: sv.winner || null,
+      };
+    }
+  }
+
+  const walkable = getActWalkableSet(room.act, room.unlockedGates);
+  const metaList = Array.isArray(snap.playersMeta) ? snap.playersMeta : [];
+  const byUid = new Map(metaList.map((m) => [m.uid, m]));
+  const bySid = new Map(metaList.map((m) => [m.studentId, m]));
+
+  for (const p of room.players.values()) {
+    p.activeTrivia = null;
+    p.lastActiveAt = now;
+    p.lastInteractAt = now;
+    p.frozenUntil = 0;
+    if (p.isBot) {
+      const sp = assignSpawn(room, room.act);
+      p.c = sp.c;
+      p.r = sp.r;
+      p.holdingItem = null;
+      p.status = 'active';
+      continue;
+    }
+    const m = byUid.get(p.uid) || bySid.get(p.studentId);
+    if (m) {
+      if (m.role && ROLES[m.role]) p.role = m.role;
+      const posOk = Number.isInteger(m.c) && Number.isInteger(m.r) && walkable.has(`${m.c},${m.r}`);
+      if (posOk) {
+        p.c = m.c;
+        p.r = m.r;
+      } else {
+        const sp = assignSpawn(room, room.act);
+        p.c = sp.c;
+        p.r = sp.r;
+      }
+      p.holdingItem = m.holdingItem && !room.deliveredItems.has(m.holdingItem) ? m.holdingItem : null;
+      p.achievements = new Set(Array.isArray(m.achievements) ? m.achievements : []);
+      p.eggsFound = new Set(Array.isArray(m.eggsFound) ? m.eggsFound : []);
+    } else {
+      const sp = assignSpawn(room, room.act);
+      p.c = sp.c;
+      p.r = sp.r;
+      p.holdingItem = null;
+    }
+  }
+
+  if (targetPhase === 'voting') {
+    delete room.votes[room.act];
+    room.phase = 'playing';
+    startVoteForAct(room, { skipAutoSave: true });
+  }
+
+  setStoryBeat(room, {
+    badge: '💾 已讀取 RPG 存檔',
+    title: snap.title || ACTS[room.act].title,
+    detail: `已切回「${snap.badge || '分支存檔'}」，可從此分支重新抉擇或探索不同路線！`,
+  });
+  pushLog(room, `💾 主持人讀取 RPG 存檔：【${snap.title || ACTS[room.act].title}】（回到第 ${room.act} 幕）！`, 'act');
+  return true;
 }
 
 function clampMetric(v) {
@@ -318,10 +507,16 @@ function resetRoomForAct(room, nextAct) {
     title: `${ACTS[nextAct].title}（${ACTS[nextAct].years}）`,
     detail: ACTS[nextAct].subtitle || '新階段關鍵任務與劇情選擇正式展開！',
   });
+  emitAutoSave(room, {
+    branchKey: `act${nextAct}_start`,
+    badge: `ACT ${nextAct} 起點｜自動存檔`,
+    title: `第 ${nextAct} 幕起點｜${ACTS[nextAct].title}`,
+    subtitle: ACTS[nextAct].subtitle || '',
+  });
   pushLog(room, `🎬 進入${ACTS[nextAct].title}（${ACTS[nextAct].years}）！`, 'act');
 }
 
-function startVoteForAct(room) {
+function startVoteForAct(room, opts = {}) {
   const actDef = ACTS[room.act];
   if (!actDef?.vote) return false;
   if (room.votes[room.act]?.active || room.votes[room.act]?.winner) return false;
@@ -336,6 +531,16 @@ function startVoteForAct(room) {
     voters: new Map(),
     winner: null,
   };
+  if (!opts?.skipAutoSave) {
+    emitAutoSave(room, {
+      branchKey: `act${room.act}_vote_branch`,
+      isBranchVote: true,
+      actLockSeconds: 0,
+      badge: `🌿 分歧抉擇點 #${room.act}｜自動存檔`,
+      title: `${actDef.vote.title}（抉擇前）`,
+      subtitle: '讀檔可直接重回此重大分歧，改選 A 或 B 探索不同結局！',
+    });
+  }
   pushLog(room, `🗳️ 開啟${actDef.vote.title}！請用手機投票（Zzz 睡眠中不計入分母）。`, 'vote');
   // 模擬機器人自動在 2～4 秒後投票
   for (const uid of room.bots) {
@@ -423,8 +628,26 @@ function finalizeVote(room) {
 
   if (room.act < 3) {
     room.phase = 'act_complete';
+    emitAutoSave(room, {
+      branchKey: `act${room.act}_chose_${winner}`,
+      badge: `🌿 分支路線 ${room.act}${winner}｜自動存檔`,
+      title: `第 ${room.act} 幕抉擇：選項 ${winner} 勝出`,
+      subtitle: winOpt?.effectText || winOpt?.label || '',
+    });
   } else {
     room.phase = 'ended';
+    const ending = evaluateEnding({
+      metrics: room.metrics,
+      votes: room.votes,
+      easterEggs: room.discoverers,
+      act: room.act,
+    });
+    emitAutoSave(room, {
+      branchKey: `ending_${ending.id}_3${winner}`,
+      badge: `🏁 結局達成｜${ending.badge}`,
+      title: ending.title,
+      subtitle: `第3幕選擇 ${winner} ➔ ${ending.subtitle}`,
+    });
     pushLog(room, '🏁 三幕探索全數完成！已產出企業管理復盤指標與彩蛋表揚名單！', 'act');
     if (room.ownerUid && !room.savedSessionId) {
       saveSessionToFirestore(room, room.ownerUid, false)
@@ -518,6 +741,12 @@ function performRelayDelivery(room, player, node) {
       title: node.title || '關鍵原型機完成組裝',
       detail: node.successLog,
       actor: player.nickname,
+    });
+    emitAutoSave(room, {
+      branchKey: `act${room.act}_relay_${node.id}`,
+      badge: `ACT ${room.act} 路線突破｜自動存檔`,
+      title: node.title || '核心組裝完成',
+      subtitle: node.successLog,
     });
     pushLog(room, `🎉 ${node.successLog}`, 'act');
   } else {
@@ -782,6 +1011,12 @@ function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
       pushLog(room, `💡 ${player.nickname} 答對快問快答，開啟【${node.title}】！`, 'good');
       if (node.unlocksGate) {
         pushLog(room, '🚪 通往下一個區域的大門已解鎖！', 'act');
+        emitAutoSave(room, {
+          branchKey: `act${room.act}_gate_${node.unlocksGate}`,
+          badge: `ACT ${room.act} 關鍵大門開啟｜自動存檔`,
+          title: `突破【${node.title}】`,
+          subtitle: '已解鎖新區域大門，可前往決策核心區！',
+        });
       }
       scheduleBroadcast(room);
     }
@@ -858,6 +1093,12 @@ setInterval(() => {
               title: node.title || '全員信念共振達成',
               detail: node.successLog,
               actor: holders.slice(0, 3).join('、'),
+            });
+            emitAutoSave(room, {
+              branchKey: `act${room.act}_charge_${node.id}`,
+              badge: `ACT ${room.act} 共振開門｜自動存檔`,
+              title: node.title || '全員信念共振解鎖新區',
+              subtitle: node.successLog,
             });
             pushLog(room, `⚡ ${node.successLog}`, 'act');
             room.chargeProgress[node.id] = { ms: node.holdSeconds * 1000, holders, required, done: true };
@@ -1193,6 +1434,7 @@ wss.on('connection', (ws) => {
         ownerBound: Boolean(room.ownerUid),
         state: buildPublicRoomState(room),
         roster: ws.isAuthenticatedHost ? buildAdminRoster(room) : [],
+        saveHistory: ws.isAuthenticatedHost ? (room.saveHistory || []) : [],
       });
       return;
     }
@@ -1420,6 +1662,12 @@ wss.on('connection', (ws) => {
           title: '1976 年 Los Altos 車庫創業',
           detail: '全班化身初代 Apple 團隊，尋找啟動藍圖與第一筆天使資金！',
         });
+        emitAutoSave(room, {
+          branchKey: 'act1_start',
+          badge: 'ACT 1 起點｜自動存檔',
+          title: '第 1 幕起點｜1976 Los Altos 車庫',
+          subtitle: '車庫探索起點，尚未解開 Apple II 與研發室大門',
+        });
         pushLog(room, '🎬 遊戲正式開始！歡迎來到 1976 年 Los Altos 車庫！', 'act');
         broadcastRoom(room, true);
         return;
@@ -1540,6 +1788,18 @@ wss.on('connection', (ws) => {
           broadcastRoom(room, true);
         } else {
           room.phase = 'ended';
+          const ending = evaluateEnding({
+            metrics: room.metrics,
+            votes: room.votes,
+            easterEggs: room.discoverers,
+            act: room.act,
+          });
+          emitAutoSave(room, {
+            branchKey: `ending_${ending.id}`,
+            badge: `🏁 結局存檔｜${ending.badge}`,
+            title: ending.title,
+            subtitle: ending.subtitle,
+          });
           broadcastRoom(room, true);
         }
         return;
@@ -1600,8 +1860,42 @@ wss.on('connection', (ws) => {
         return;
       }
 
+      if (action === 'manual_save') {
+        const actDef = ACTS[room.act] || ACTS[1];
+        const save = emitAutoSave(room, {
+          auto: false,
+          badge: `📌 手動存檔｜第 ${room.act} 幕`,
+          title: msg.label ? String(msg.label).trim().slice(0, 42) : `${actDef.title}（手動紀錄點）`,
+          subtitle: room.phase === 'voting' ? '投票進行中紀錄點' : room.phase === 'ended' ? '破關結局紀錄點' : '探索進度快照',
+        });
+        pushLog(room, `💾 主持人建立手動存檔：【${save.title}】。`, 'info');
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'load_save' && msg.snapshot) {
+        if (restoreRoomFromSnapshot(room, msg.snapshot)) {
+          broadcastRoom(room, true);
+        }
+        return;
+      }
+
+      if (action === 'delete_save' && msg.saveId) {
+        room.saveHistory = (room.saveHistory || []).filter((s) => s.id !== msg.saveId);
+        return;
+      }
+
+      if (action === 'clear_saves') {
+        room.saveHistory = [];
+        pushLog(room, '🗑 主持人已清除房間存檔紀錄。', 'info');
+        broadcastRoom(room, true);
+        return;
+      }
+
       if (action === 'reset_room') {
+        const preservedSaves = room.saveHistory || [];
         const fresh = createRoom(room.code);
+        fresh.saveHistory = preservedSaves;
         // 保留已連線的玩家並重置到第一幕
         for (const [uid, p] of room.players) {
           if (p.isBot) continue;
