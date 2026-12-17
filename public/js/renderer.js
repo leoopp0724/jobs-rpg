@@ -288,6 +288,8 @@ export class StageRenderer {
     ctx.font = '700 15px "Noto Sans TC", sans-serif';
     ctx.fillText('● 等待主持人按下「開始遊戲並自動錄影」', 1202, 492);
     ctx.globalAlpha = 1;
+
+    this.drawStageChatFeed(ctx, W, H, now, 38);
   }
 
   drawPlayingStage(ctx, W, H, now) {
@@ -671,6 +673,51 @@ export class StageRenderer {
       ctx.restore();
     }
 
+    // Pass C：角色頭上表情貼、聊天氣泡與 RPG 道具共鳴光環
+    for (const item of drawItems) {
+      const { p, vp } = item;
+      const st = p.lastSticker;
+      if (!st || !st.at) continue;
+      const age = now - st.at;
+      if (age < 0 || age > 4500) continue;
+      const alpha = age > 3800 ? Math.max(0, (4500 - age) / 700) : 1;
+      const role = ROLES[p.role] || ROLES.hardware;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (st.isItemEffect) {
+        const ringR = 14 + ((age % 900) / 900) * 26;
+        ctx.strokeStyle = '#F4C84C';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(vp.px, vp.py, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const rawMsg = String(st.label || '').trim();
+      const shortMsg = Array.from(rawMsg).slice(0, 13).join('') + (Array.from(rawMsg).length > 13 ? '…' : '');
+      const bubbleTxt = `${st.emoji || '💬'} ${shortMsg}`;
+      ctx.font = '800 12.5px "PingFang TC", "Microsoft JhengHei", sans-serif';
+      const bw = Math.min(220, ctx.measureText(bubbleTxt).width + 18);
+      const bh = 25;
+      const bx = Math.max(12, Math.min(W - bw - 12, vp.px - bw / 2));
+      const floatUp = Math.sin(Math.min(1, age / 240) * (Math.PI / 2)) * 6;
+      const by = Math.max(60, vp.py - 46 * vp.scale - floatUp);
+
+      ctx.fillStyle = st.isItemEffect ? '#FFF4D4' : '#FFFFFF';
+      roundRect(ctx, bx, by, bw, bh, 12);
+      ctx.fill();
+      ctx.strokeStyle = st.isItemEffect ? '#F47742' : role.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#202326';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(bubbleTxt, bx + bw / 2, by + bh / 2 + 0.5);
+      ctx.restore();
+    }
+
     // 7. 底部即時事件紀錄條 (674..720px)
     ctx.fillStyle = '#202326';
     ctx.fillRect(0, H - 46, W, 46);
@@ -688,12 +735,23 @@ export class StageRenderer {
     ctx.font = '700 13px "JetBrains Mono", monospace';
     ctx.fillText(`ROOM: ${this.state.code}`, W - 20, H - 18);
 
+    // 7b. 右下角即時公評／彈幕浮動氣泡（若有紀錄片轉折字卡則自動避讓上移，13秒淡出）
+    const isOverlayDim =
+      (this.state.phase === 'voting' && this.state.currentVote?.active) ||
+      this.state.phase === 'act_complete';
+    const beatVisible =
+      !isOverlayDim &&
+      Boolean(this.state.storyBeat && this.lastBeatReceivedAt && now - this.lastBeatReceivedAt < 5600);
+    if (!isOverlayDim) {
+      this.drawStageChatFeed(ctx, W, H, now, beatVisible ? 168 : 56);
+    }
+
     // 8. 若正在進行全班投票，於舞台中央覆蓋高對比投票卡片；否則若剛發生劇情轉折，顯示電影級紀錄字幕卡
     if (this.state.phase === 'voting' && this.state.currentVote?.active) {
       this.drawVoteOverlay(ctx, W, H, now);
     } else if (this.state.phase === 'act_complete') {
       this.drawActCompleteOverlay(ctx, W, H);
-    } else if (this.state.storyBeat && this.lastBeatReceivedAt && now - this.lastBeatReceivedAt < 5600) {
+    } else if (beatVisible) {
       this.drawStoryBeatBanner(ctx, W, H, this.state.storyBeat);
     }
   }
@@ -845,7 +903,7 @@ export class StageRenderer {
     ctx.fillText('▶ 請主持人於右側面板按「進入下一幕（自動分段匯出影片）」', W / 2, cy + 266);
   }
 
-  drawEndingDebrief(ctx, W, H) {
+  drawEndingDebrief(ctx, W, H, now = Date.now()) {
     const ending = this.state.ending;
     const m = this.state.metrics || { product: 50, survival: 50, team: 50 };
 
@@ -971,5 +1029,83 @@ export class StageRenderer {
     ctx.fillStyle = '#E6DFD3';
     ctx.font = '500 14px "Noto Sans TC", sans-serif';
     ctx.fillText(`核心結論：${GROUP_CREDITS.keyPoints.join(' · ')}`, 40, H - 28);
+
+    // 結算畫面的即時表情與公評氣泡（頂部右側黑色區域內，不擋任何成績文字）
+    if (this.state.showStageChat !== false) {
+      this.drawEndingChatToast(ctx, W, now);
+    }
+  }
+
+  drawEndingChatToast(ctx, W, now) {
+    const msgs = (this.state.chatMessages || []).filter((m) => now - (m.at || 0) < 12000).slice(0, 2);
+    if (msgs.length === 0) return;
+    msgs.forEach((m, idx) => {
+      const age = now - (m.at || 0);
+      const alpha = age > 10000 ? Math.max(0, (12000 - age) / 2000) : 1;
+      const role = ROLES[m.role] || ROLES.hardware;
+      const txt = `${m.stickerEmoji ? m.stickerEmoji + ' ' : ''}${m.nickname}：${m.text}`;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = '700 13px "PingFang TC", "Microsoft JhengHei", sans-serif';
+      const w = Math.min(370, ctx.measureText(txt).width + 28);
+      const x = W - w - 24;
+      const y = 14 + idx * 34;
+      ctx.fillStyle = m.isHost ? '#F4C84C' : '#31363B';
+      roundRect(ctx, x, y, w, 28, 14);
+      ctx.fill();
+      ctx.fillStyle = m.isHost ? '#202326' : role.color;
+      ctx.beginPath();
+      ctx.arc(x + 14, y + 14, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = m.isHost ? '#202326' : '#FFFFFF';
+      ctx.fillText(txt.slice(0, 28), x + 25, y + 19);
+      ctx.restore();
+    });
+  }
+
+  drawStageChatFeed(ctx, W, H, now, baseBottom = 56) {
+    if (this.state.showStageChat === false) return;
+    const msgs = (this.state.chatMessages || []).filter((m) => now - (m.at || 0) < 13000).slice(0, 3);
+    if (msgs.length === 0) return;
+
+    msgs.forEach((m, idx) => {
+      const age = now - (m.at || 0);
+      const alpha = age > 11000 ? Math.max(0, (13000 - age) / 2000) : 1;
+      const role = ROLES[m.role] || ROLES.hardware;
+      const prefix = m.isHost ? '🎤 主持人' : m.nickname;
+      const label = `${m.stickerEmoji ? m.stickerEmoji + ' ' : ''}${prefix}：${m.text}`;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = '700 13px "PingFang TC", "Microsoft JhengHei", sans-serif';
+      const boxW = Math.min(360, ctx.measureText(label).width + 32);
+      const boxH = 32;
+      const x = W - boxW - 18;
+      const y = H - baseBottom - boxH - idx * 38;
+
+      ctx.fillStyle = m.isHost
+        ? 'rgba(244, 200, 76, 0.96)'
+        : m.isItemEffect
+        ? 'rgba(255, 246, 216, 0.94)'
+        : 'rgba(32, 35, 38, 0.86)';
+      roundRect(ctx, x, y, boxW, boxH, 16);
+      ctx.fill();
+      ctx.strokeStyle = m.isHost || m.isItemEffect ? '#202326' : role.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = m.isHost ? '#202326' : role.color;
+      ctx.beginPath();
+      ctx.arc(x + 14, y + boxH / 2, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = m.isHost || m.isItemEffect ? '#202326' : '#FFFFFF';
+      const clipped = label.length > 28 ? label.slice(0, 28) + '…' : label;
+      ctx.fillText(clipped, x + 25, y + boxH / 2 + 0.5);
+      ctx.restore();
+    });
   }
 }

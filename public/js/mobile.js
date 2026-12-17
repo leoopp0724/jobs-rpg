@@ -1,4 +1,4 @@
-import { GRID, ROLES, ACTS } from './game-data.js';
+import { GRID, ROLES, ACTS, ITEMS, STICKERS } from './game-data.js';
 import { sanitizeNickname, splitGraphemes } from './profanity.js';
 import { RealtimeClient } from './transport.js';
 import {
@@ -34,6 +34,7 @@ let latestState = null;
 let myPickedVote = null;
 let triviaTimerId = null;
 let lastBeatIdSeen = '';
+let selectedItemId = 'turtleneck';
 
 // 記憶上次進房資訊方便斷線自動填回
 inRoom.value = localStorage.getItem('jobs_rpg_last_room') || inRoom.value;
@@ -365,12 +366,17 @@ function renderAll() {
   }
 
   const heldBadge = document.getElementById('heldBadge');
-  heldBadge.textContent = me.holdingItem ? `🔑 持有：${me.holdingItem}` : '🎒 空手';
+  const heldItemObj = me.holdingItem ? ITEMS[me.holdingItem] : null;
+  heldBadge.textContent = me.holdingItem
+    ? `🔑 持有：${heldItemObj ? heldItemObj.icon + ' ' + heldItemObj.name : me.holdingItem}`
+    : '🎒 空手';
 
   renderMissionCompass(me);
   renderSoloRoleBar(me);
   renderFogGrid(me);
   renderVotePanel();
+  renderInventory(me);
+  renderChatPanel();
   renderAchievements(me);
 }
 
@@ -576,6 +582,137 @@ document.querySelectorAll('.dpad-btn').forEach((btn) => {
 
 document.getElementById('btnInteract').addEventListener('click', () => {
   client?.send({ type: 'player_interact' });
+});
+
+function escapeHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, (m) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[m]));
+}
+
+function initStickerGrid() {
+  const grid = document.getElementById('stickerGrid');
+  if (!grid || grid.childElementCount > 0) return;
+  for (const st of STICKERS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sticker-btn';
+    btn.dataset.stickerId = st.id;
+    btn.innerHTML = `<span class="st-emoji">${st.emoji}</span><span class="st-label">${escapeHtml(st.label)}</span>`;
+    btn.addEventListener('click', () => {
+      client?.send({ type: 'player_chat', stickerId: st.id });
+    });
+    grid.appendChild(btn);
+  }
+}
+initStickerGrid();
+
+function renderInventory(me) {
+  const grid = document.getElementById('inventoryGrid');
+  const countEl = document.getElementById('invCountBadge');
+  const titleEl = document.getElementById('invDetailTitle');
+  const kindEl = document.getElementById('invDetailKind');
+  const loreEl = document.getElementById('invDetailLore');
+  const useBtn = document.getElementById('btnUseItem');
+  if (!grid || !countEl) return;
+
+  const mergedIds = Array.from(new Set([
+    ...(me.holdingItem ? [me.holdingItem] : []),
+    ...(me.inventory || ['turtleneck', 'idea_note']),
+    ...(latestState.teamInventory || []),
+  ])).filter((id) => ITEMS[id]);
+
+  countEl.textContent = `${mergedIds.length} 件道具`;
+  if (!mergedIds.includes(selectedItemId)) {
+    selectedItemId = mergedIds[0] || 'turtleneck';
+  }
+
+  grid.innerHTML = '';
+  for (const id of mergedIds) {
+    const item = ITEMS[id];
+    const isHeld = me.holdingItem === id;
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'inv-item-chip' + (selectedItemId === id ? ' selected' : '') + (isHeld ? ' is-held' : '');
+    chip.innerHTML = `
+      <span>${item.icon}</span>
+      <span class="inv-item-name">${escapeHtml(item.name)}${isHeld ? ' (手中)' : ''}</span>
+    `;
+    chip.addEventListener('click', () => {
+      selectedItemId = id;
+      renderInventory(me);
+    });
+    grid.appendChild(chip);
+  }
+
+  const active = ITEMS[selectedItemId];
+  if (active && titleEl && kindEl && loreEl && useBtn) {
+    titleEl.textContent = `${active.icon} ${active.name}`;
+    kindEl.textContent = me.holdingItem === active.id ? '任務手持中' : active.kind;
+    loreEl.textContent = active.lore;
+    useBtn.disabled = false;
+  }
+}
+
+function renderChatPanel() {
+  const listEl = document.getElementById('mobileChatList');
+  const muteEl = document.getElementById('chatMuteStatus');
+  const inEl = document.getElementById('inMobileChat');
+  const sendBtn = document.getElementById('btnSendChat');
+  if (!listEl) return;
+
+  const muted = Boolean(latestState.chatMuted);
+  if (muteEl) {
+    muteEl.textContent = muted ? '🔇 主持人暫時禁言中' : '🟢 公開討論中';
+    muteEl.style.color = muted ? 'var(--red)' : 'var(--ink-muted)';
+  }
+  if (inEl) {
+    inEl.disabled = muted;
+    inEl.placeholder = muted ? '主持人講解中，暫停發言…' : '輸入 40 字內公評或討論…';
+  }
+  if (sendBtn) sendBtn.disabled = muted;
+
+  const msgs = (latestState.chatMessages || []).slice().reverse();
+  if (msgs.length === 0) {
+    listEl.innerHTML = '<div style="font-size:0.74rem; color:var(--ink-muted); text-align:center; padding:8px 0;">還沒有公評訊息，點上方表情貼或輸入想法聊聊！</div>';
+    return;
+  }
+  listEl.innerHTML = '';
+  for (const m of msgs) {
+    const row = document.createElement('div');
+    row.className = 'chat-msg-row' + (m.isHost ? ' is-host' : m.isItemEffect ? ' is-item' : '');
+    const role = ROLES[m.role] || ROLES.hardware;
+    const dotColor = m.isHost ? '#F47742' : role.color;
+    const name = m.isHost ? '🎤 主持人' : escapeHtml(m.nickname);
+    row.innerHTML = `
+      <span class="role-dot" style="background:${dotColor}; width:8px; height:8px; margin-top:4px; flex-shrink:0;"></span>
+      <div><strong>${name}</strong>：${m.stickerEmoji ? `${m.stickerEmoji} ` : ''}${escapeHtml(m.text)}</div>
+    `;
+    listEl.appendChild(row);
+  }
+  listEl.scrollTop = listEl.scrollHeight;
+}
+
+document.getElementById('btnUseItem')?.addEventListener('click', () => {
+  if (!selectedItemId) return;
+  client?.send({ type: 'player_use_item', itemId: selectedItemId });
+});
+
+function submitMobileChat() {
+  const inEl = document.getElementById('inMobileChat');
+  if (!inEl) return;
+  const text = inEl.value.trim();
+  if (!text) return;
+  client?.send({ type: 'player_chat', text });
+  inEl.value = '';
+}
+
+document.getElementById('btnSendChat')?.addEventListener('click', submitMobileChat);
+document.getElementById('inMobileChat')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitMobileChat();
+  }
 });
 
 // 支援桌機/筆電測試直接用鍵盤方向鍵 / WASD / 空白鍵操作手機端

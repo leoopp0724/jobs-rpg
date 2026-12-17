@@ -294,17 +294,18 @@ async function run() {
   assert.equal(vote2Branch.phase, 'voting');
 
   // 路線 1：先拒絕微軟 (B)，直衝破關看《Windows 全宇宙》結局
+  const act2DoneP = waitForMsg(svHost, (m) => m.type === 'state' && m.state.phase === 'act_complete');
+  const ack2B = waitForMsg(svPlayer, (m) => m.type === 'vote_ack');
   svPlayer.send(JSON.stringify({ type: 'player_vote', option: 'B' }));
-  svHost.send(JSON.stringify({ type: 'admin_action', action: 'close_vote' }));
-  await waitForMsg(svHost, (m) => m.type === 'state' && m.state.phase === 'act_complete');
+  await Promise.all([ack2B, act2DoneP]);
   svHost.send(JSON.stringify({ type: 'admin_action', action: 'next_act' }));
   await waitForMsg(svHost, (m) => m.type === 'state' && m.state.act === 3);
   svHost.send(JSON.stringify({ type: 'admin_action', action: 'open_vote' }));
   await waitForMsg(svHost, (m) => m.type === 'state' && m.state.phase === 'voting');
-  svPlayer.send(JSON.stringify({ type: 'player_vote', option: 'B' }));
   const saveEndP = waitForMsg(svHost, (m) => m.type === 'auto_save' && m.save.phase === 'ended');
-  svHost.send(JSON.stringify({ type: 'admin_action', action: 'close_vote' }));
-  const endSaveMsg = await saveEndP;
+  const ack3B = waitForMsg(svPlayer, (m) => m.type === 'vote_ack');
+  svPlayer.send(JSON.stringify({ type: 'player_vote', option: 'B' }));
+  const [, endSaveMsg] = await Promise.all([ack3B, saveEndP]);
   assert.ok(endSaveMsg.save.title.includes('Windows'));
 
   // 破關後讀檔回到「第 2 幕微軟談判抉擇前」改選 A，驗證路線可切換且另存新分支
@@ -318,9 +319,9 @@ async function run() {
   assert.equal(loadedState.state.currentVote?.winner, null);
 
   const choseAP = waitForMsg(svHost, (m) => m.type === 'auto_save' && m.save.branchKey.includes('act2_chose_A'));
+  const ack2A = waitForMsg(svPlayer, (m) => m.type === 'vote_ack');
   svPlayer.send(JSON.stringify({ type: 'player_vote', option: 'A' }));
-  svHost.send(JSON.stringify({ type: 'admin_action', action: 'close_vote' }));
-  await choseAP;
+  await Promise.all([ack2A, choseAP]);
 
   // 驗證手動存檔與清除全部存檔
   const manP = waitForMsg(svHost, (m) => m.type === 'auto_save' && m.save.auto === false);
@@ -342,7 +343,80 @@ async function run() {
   svHost2.close();
   svPlayer.close();
   svHost.close();
-  console.log('🎉 全部 40 人壓力測試、智慧隊友協力、單人模式與 RPG 存讀檔驗證完美通過！');
+
+  // 11. 驗證 RPG 道具欄使用展示、表情貼、聊天公評（含髒話/學號隱私過濾與主持人禁言）
+  const socialRoom = `SC${Date.now().toString(36).slice(-5).toUpperCase()}`;
+  const scHost = await connectWs();
+  const scReadyP = waitForMsg(scHost, (m) => m.type === 'host_ready');
+  scHost.send(JSON.stringify({ type: 'host_connect', roomCode: socialRoom }));
+  await scReadyP;
+
+  const pA = await connectWs();
+  const pAJoinedP = waitForMsg(pA, (m) => m.type === 'joined');
+  pA.send(JSON.stringify({
+    type: 'player_join',
+    roomCode: socialRoom,
+    studentId: 'B11206666',
+    nickname: '道具手',
+    deviceToken: 'dev_social_a',
+  }));
+  const pAJoined = await pAJoinedP;
+  const meA = pAJoined.state.players.find((x) => x.uid === pAJoined.uid);
+  assert.ok((meA.inventory || []).includes('turtleneck'));
+
+  const itemStateP = waitForMsg(
+    scHost,
+    (m) => m.type === 'state' && m.state.chatMessages?.some((c) => c.isItemEffect && c.text.includes('經典黑高領'))
+  );
+  pA.send(JSON.stringify({ type: 'player_use_item', itemId: 'turtleneck' }));
+  await itemStateP;
+
+  const stickerStateP = waitForMsg(
+    scHost,
+    (m) => m.type === 'state' && m.state.chatMessages?.some((c) => c.stickerEmoji === '🔥' && c.text.includes('One More Thing'))
+  );
+  pA.send(JSON.stringify({ type: 'player_chat', stickerId: 'one_more' }));
+  await stickerStateP;
+
+  const pB = await connectWs();
+  const pBJoinedP = waitForMsg(pB, (m) => m.type === 'joined');
+  pB.send(JSON.stringify({
+    type: 'player_join',
+    roomCode: socialRoom,
+    studentId: 'B11205555',
+    nickname: '評論家',
+    deviceToken: 'dev_social_b',
+  }));
+  await pBJoinedP;
+
+  // 隱私防呆：若試圖打入自己的學號會被拒
+  const sidWarnP = waitForMsg(pB, (m) => m.type === 'toast' && m.tone === 'error');
+  pB.send(JSON.stringify({ type: 'player_chat', text: '我是B11205555' }));
+  await sidWarnP;
+
+  const chatOkP = waitForMsg(
+    scHost,
+    (m) => m.type === 'state' && m.state.chatMessages?.some((c) => c.text === '這波一定要救 Apple！')
+  );
+  pB.send(JSON.stringify({ type: 'player_chat', text: '這波一定要救 Apple！' }));
+  await chatOkP;
+
+  // 主持人發公評＋開啟禁言
+  const hostChatP = waitForMsg(
+    pA,
+    (m) => m.type === 'state' && m.state.chatMessages?.some((c) => c.isHost && c.text === '大家看螢幕投A或B')
+  );
+  scHost.send(JSON.stringify({ type: 'admin_action', action: 'host_chat', text: '大家看螢幕投A或B' }));
+  await hostChatP;
+
+  scHost.send(JSON.stringify({ type: 'admin_action', action: 'toggle_chat_mute' }));
+  await waitForMsg(pA, (m) => m.type === 'state' && m.state.chatMuted === true);
+
+  pA.close();
+  pB.close();
+  scHost.close();
+  console.log('✅ RPG 道具欄展示、表情貼、聊天公評與隱私／禁言控制驗證通過');
+  console.log('🎉 全部 40 人壓力測試、智慧隊友協力、單人模式、RPG 存讀檔與道具／聊天／貼圖驗證完美通過！');
 }
 
 run().catch((err) => {

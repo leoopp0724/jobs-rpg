@@ -106,6 +106,39 @@
           </button>
         </div>
 
+        <!-- RPG 道具欄（查看已收集史料並於舞台展示使用） -->
+        <div id="inventoryCard" class="join-card" style="padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:0.9rem;">🎒 我的 RPG 道具欄</strong>
+            <span id="invCountBadge" class="mono" style="font-size:0.78rem; font-weight:800;">0 件道具</span>
+          </div>
+          <div id="inventoryGrid" class="inv-grid"></div>
+          <div id="inventoryDetail" class="inv-detail">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <strong id="invDetailTitle" style="font-size:0.86rem;">請點選上方任一道具</strong>
+              <span id="invDetailKind" class="status-tag">裝備</span>
+            </div>
+            <p id="invDetailLore" style="margin:4px 0 8px; font-size:0.78rem; color:var(--ink-muted); line-height:1.45;"></p>
+            <button id="btnUseItem" type="button" class="btn btn-sm btn-primary" style="width:100%; justify-content:center;">
+              ✨ 在大螢幕使用／展示道具
+            </button>
+          </div>
+        </div>
+
+        <!-- 聊天公評與表情貼 -->
+        <div id="chatCard" class="join-card" style="padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:0.9rem;">💬 全班聊天公評與表情貼</strong>
+            <span id="chatMuteStatus" style="font-size:0.74rem; color:var(--ink-muted);">公開討論中</span>
+          </div>
+          <div id="stickerGrid" class="sticker-grid"></div>
+          <div id="mobileChatList" class="chat-feed-list"></div>
+          <div class="chat-input-row">
+            <input id="inMobileChat" class="input-text" maxlength="40" placeholder="輸入 40 字內公評或討論…" autocomplete="off" />
+            <button id="btnSendChat" type="button" class="btn btn-primary btn-sm" style="white-space:nowrap;">送出</button>
+          </div>
+        </div>
+
         <!-- 個人職能支線小成就（2 個） -->
         <div class="join-card" style="padding:12px;">
           <div style="display:flex; justify-content:space-between; align-items:center;">

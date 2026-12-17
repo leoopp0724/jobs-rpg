@@ -1,4 +1,4 @@
-import { ROLES } from './game-data.js';
+import { ROLES, STICKERS } from './game-data.js';
 import { AudioEngine } from './audio.js';
 import { StageRecorder, pickSupportedMimeType } from './recorder.js';
 import { StageRenderer } from './renderer.js';
@@ -41,6 +41,7 @@ let hostKey = sessionStorage.getItem(`jobs_host_key_${ROOM_CODE}`) || '';
 let lastActSeen = 1;
 let lastPhaseSeen = 'lobby';
 let lastBeatIdSeen = '';
+let lastChatIdSeen = '';
 let benchmarkTimer = null;
 let currentHostUser = null;
 let currentIdToken = '';
@@ -228,6 +229,11 @@ const client = new RealtimeClient({
         if ((latestState.discoverers?.length || 0) > (prev.discoverers?.length || 0)) {
           audio.playSfx('egg');
         }
+        const topChat = latestState.chatMessages?.[0];
+        if (topChat?.id && topChat.id !== lastChatIdSeen) {
+          lastChatIdSeen = topChat.id;
+          if (topChat.isItemEffect) audio.playSfx('pickup');
+        }
       }
       updateAdminButtons();
       return;
@@ -376,6 +382,7 @@ function updateAdminButtons() {
     endBanner.style.display = latestState.phase === 'ended' ? 'flex' : 'none';
   }
   renderSaveBook();
+  renderHostChat();
 }
 
 function renderRoster() {
@@ -818,4 +825,81 @@ for (const containerId of ['sidebarSaveList', 'modalSaveList']) {
 }
 
 renderSaveBook();
+
+// ================= 主持人公頻聊天、表情貼與彈幕控管 =================
+function initHostStickerRow() {
+  const box = document.getElementById('hostStickerRow');
+  if (!box || box.childElementCount > 0) return;
+  for (const st of STICKERS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sticker-btn';
+    btn.innerHTML = `<span class="st-emoji">${st.emoji}</span><span class="st-label">${escapeHtml(st.label)}</span>`;
+    btn.addEventListener('click', () => {
+      sendAdmin('host_chat', { stickerId: st.id });
+    });
+    box.appendChild(btn);
+  }
+}
+initHostStickerRow();
+
+function renderHostChat() {
+  if (!latestState) return;
+  const listEl = document.getElementById('hostChatList');
+  const btnStage = document.getElementById('btnToggleStageChat');
+  const btnMute = document.getElementById('btnToggleChatMute');
+
+  if (btnStage) {
+    const on = latestState.showStageChat !== false;
+    btnStage.textContent = on ? '📺 舞台彈幕：開' : '📺 舞台彈幕：關';
+    btnStage.className = on ? 'btn btn-sm btn-sage' : 'btn btn-sm';
+  }
+  if (btnMute) {
+    const muted = Boolean(latestState.chatMuted);
+    btnMute.textContent = muted ? '🔇 公頻發言：已禁言' : '💬 公頻發言：開放';
+    btnMute.className = muted ? 'btn btn-sm btn-danger' : 'btn btn-sm';
+  }
+
+  if (!listEl) return;
+  const msgs = (latestState.chatMessages || []).slice().reverse();
+  if (msgs.length === 0) {
+    listEl.innerHTML = '<div style="font-size:0.74rem; color:var(--ink-muted); padding:6px 0;">尚無公評與貼圖訊息</div>';
+    return;
+  }
+  listEl.innerHTML = '';
+  for (const m of msgs) {
+    const row = document.createElement('div');
+    row.className = 'chat-msg-row' + (m.isHost ? ' is-host' : m.isItemEffect ? ' is-item' : '');
+    const role = ROLES[m.role] || ROLES.hardware;
+    const dotColor = m.isHost ? '#F47742' : role.color;
+    const name = m.isHost ? '🎤 主持人' : escapeHtml(m.nickname);
+    row.innerHTML = `
+      <span class="role-dot" style="background:${dotColor}; width:8px; height:8px; margin-top:4px; flex-shrink:0;"></span>
+      <div><strong>${name}</strong>：${m.stickerEmoji ? `${m.stickerEmoji} ` : ''}${escapeHtml(m.text)}</div>
+    `;
+    listEl.appendChild(row);
+  }
+  listEl.scrollTop = listEl.scrollHeight;
+}
+
+function submitHostChat() {
+  const inEl = document.getElementById('inHostChat');
+  if (!inEl) return;
+  const text = inEl.value.trim();
+  if (!text) return;
+  sendAdmin('host_chat', { text });
+  inEl.value = '';
+}
+
+document.getElementById('btnToggleStageChat')?.addEventListener('click', () => sendAdmin('toggle_stage_chat'));
+document.getElementById('btnToggleChatMute')?.addEventListener('click', () => sendAdmin('toggle_chat_mute'));
+document.getElementById('btnClearChat')?.addEventListener('click', () => sendAdmin('clear_chat'));
+document.getElementById('btnHostChatSend')?.addEventListener('click', submitHostChat);
+document.getElementById('inHostChat')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitHostChat();
+  }
+});
+
 

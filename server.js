@@ -14,6 +14,8 @@ import {
   ROLE_IDS,
   ACTS,
   TRIVIA,
+  ITEMS,
+  STICKERS,
   evaluateEnding,
   GROUP_CREDITS,
 } from './public/js/game-data.js';
@@ -21,6 +23,7 @@ import {
   sanitizeNickname,
   validateStudentId,
   maskStudentIdTail,
+  containsProfanity,
 } from './public/js/profanity.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -100,11 +103,15 @@ function createRoom(requestedCode) {
     unlockedGates: new Set(),
     solvedNodes: new Set(),
     deliveredItems: new Set(), // e.g. ['woz_board', 'byteshop_order']
+    teamInventory: new Set(['turtleneck', 'idea_note']),
     chargeProgress: {}, // nodeId -> { ms, holders: [] }
     metrics: { product: 50, survival: 50, team: 50 },
     votes: {}, // actNum -> { active, startedAt, endsAt, counts: {A,B}, voters: Map<uid,opt>, winner }
     discoverers: [], // [{ uid, nickname, role, title, act, at }]
     saveHistory: [], // RPG 自動/手動分支存檔紀錄
+    chatMessages: [], // [{ id, uid, nickname, role, text, stickerEmoji, isHost, isItemEffect, at }]
+    chatMuted: false,
+    showStageChat: true,
     storyBeat: null, // { id, badge, title, detail, actor, at }
     logs: [
       { id: 'init', text: '展示廳已開啟！請用手機掃描 QR Code 輸入學號與 4 字內短暱稱進房。', tone: 'info', at: now },
@@ -180,6 +187,7 @@ function serializeRoomSnapshot(room, meta = {}) {
       holdingItem: p.holdingItem || null,
       achievements: Array.from(p.achievements || []),
       eggsFound: Array.from(p.eggsFound || []),
+      inventory: Array.from(p.inventory || []),
     });
   }
 
@@ -206,6 +214,7 @@ function serializeRoomSnapshot(room, meta = {}) {
     unlockedGates: Array.from(room.unlockedGates),
     solvedNodes: Array.from(room.solvedNodes),
     deliveredItems: Array.from(room.deliveredItems),
+    teamInventory: Array.from(room.teamInventory || []),
     chargeProgress: JSON.parse(JSON.stringify(room.chargeProgress || {})),
     metrics: {
       product: Number(room.metrics.product ?? 50),
@@ -251,6 +260,9 @@ function restoreRoomFromSnapshot(room, snap) {
   room.unlockedGates = new Set(Array.isArray(snap.unlockedGates) ? snap.unlockedGates : []);
   room.solvedNodes = new Set(Array.isArray(snap.solvedNodes) ? snap.solvedNodes : []);
   room.deliveredItems = new Set(Array.isArray(snap.deliveredItems) ? snap.deliveredItems : []);
+  room.teamInventory = new Set(
+    Array.isArray(snap.teamInventory) && snap.teamInventory.length ? snap.teamInventory : ['turtleneck', 'idea_note']
+  );
   room.chargeProgress = snap.chargeProgress && typeof snap.chargeProgress === 'object'
     ? JSON.parse(JSON.stringify(snap.chargeProgress))
     : {};
@@ -310,11 +322,15 @@ function restoreRoomFromSnapshot(room, snap) {
       p.holdingItem = m.holdingItem && !room.deliveredItems.has(m.holdingItem) ? m.holdingItem : null;
       p.achievements = new Set(Array.isArray(m.achievements) ? m.achievements : []);
       p.eggsFound = new Set(Array.isArray(m.eggsFound) ? m.eggsFound : []);
+      p.inventory = new Set(
+        Array.isArray(m.inventory) && m.inventory.length ? m.inventory : ['turtleneck', 'idea_note']
+      );
     } else {
       const sp = assignSpawn(room, room.act);
       p.c = sp.c;
       p.r = sp.r;
       p.holdingItem = null;
+      p.inventory = new Set(['turtleneck', 'idea_note']);
     }
   }
 
@@ -381,6 +397,8 @@ function buildPublicRoomState(room) {
       lastInteractAt: p.lastInteractAt,
       achievements: Array.from(p.achievements),
       eggsFound: Array.from(p.eggsFound),
+      inventory: Array.from(p.inventory || []),
+      lastSticker: p.lastSticker && now - p.lastSticker.at < 4600 ? p.lastSticker : null,
       isBot: Boolean(p.isBot),
     });
   }
@@ -404,6 +422,8 @@ function buildPublicRoomState(room) {
     phase: room.phase,
     soloMode,
     lockedJoin: room.lockedJoin,
+    chatMuted: Boolean(room.chatMuted),
+    showStageChat: room.showStageChat !== false,
     act: room.act,
     actStartedAt: room.actStartedAt,
     actLockSeconds: room.actLockSeconds,
@@ -411,6 +431,7 @@ function buildPublicRoomState(room) {
     unlockedGates: Array.from(room.unlockedGates),
     solvedNodes: Array.from(room.solvedNodes),
     deliveredItems: Array.from(room.deliveredItems),
+    teamInventory: Array.from(room.teamInventory || []),
     chargeProgress: room.chargeProgress,
     metrics: room.metrics,
     currentVote,
@@ -422,6 +443,7 @@ function buildPublicRoomState(room) {
     }) : null,
     storyBeat: room.storyBeat,
     discoverers: room.discoverers.slice(0, 24),
+    chatMessages: (room.chatMessages || []).slice(0, 20),
     logs: room.logs.slice(0, 10),
     players: playersPublic,
     serverNow: now,
@@ -736,6 +758,11 @@ function performRelayDelivery(room, player, node) {
     room.solvedNodes.add(node.id);
     if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
     applyMetricsDelta(room, node.metricsDelta);
+    if (!player.inventory) player.inventory = new Set(['turtleneck', 'idea_note']);
+    player.inventory.add('apple2_manual');
+    player.inventory.add('distortion_badge');
+    room.teamInventory?.add('apple2_manual');
+    room.teamInventory?.add('distortion_badge');
     setStoryBeat(room, {
       badge: '核心組裝完成・主線推進！',
       title: node.title || '關鍵原型機完成組裝',
@@ -808,6 +835,9 @@ function handlePlayerInteract(room, player, ws) {
       }
       player.holdingItem = node.itemId;
       room.solvedNodes.add(node.id);
+      if (!player.inventory) player.inventory = new Set(['turtleneck', 'idea_note']);
+      player.inventory.add(node.itemId);
+      room.teamInventory?.add(node.itemId);
       const proxyNote = roleMatch ? '' : '（單人／補位支援）';
       setStoryBeat(room, {
         badge: '關鍵零件入手！',
@@ -873,6 +903,12 @@ function handlePlayerInteract(room, player, ws) {
       if (!player.eggsFound.has(node.id)) {
         player.eggsFound.add(node.id);
       }
+      const eggReward = node.id === 'a1_egg_wayne' ? 'wayne_check' : node.id === 'a2_egg_cern' ? 'next_cube' : null;
+      if (eggReward) {
+        if (!player.inventory) player.inventory = new Set(['turtleneck', 'idea_note']);
+        player.inventory.add(eggReward);
+        room.teamInventory?.add(eggReward);
+      }
       if (!room.solvedNodes.has(node.id)) {
         room.solvedNodes.add(node.id);
         applyMetricsDelta(room, node.metricsDelta);
@@ -906,6 +942,8 @@ function handlePlayerInteract(room, player, ws) {
       if (node.role === player.role) {
         const firstTime = !player.achievements.has(node.achId);
         player.achievements.add(node.achId);
+        if (!player.inventory) player.inventory = new Set(['turtleneck', 'idea_note']);
+        player.inventory.add('role_badge_card');
         if (firstTime) {
           applyMetricsDelta(room, { product: 2, survival: 2, team: 2 });
           setStoryBeat(room, {
@@ -994,6 +1032,23 @@ function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
       room.solvedNodes.add(node.id);
       if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
       applyMetricsDelta(room, node.metricsDelta);
+      const triviaRewards = {
+        q_apple3: 'apple3_report',
+        q_lisa_price: 'lisa_price_tag',
+        q_pixar: 'pixar_reel',
+        q_fy1997: 'ms_contract',
+        q_g4cube: 'g4_cube_lens',
+        q_ipod: 'ipod_wheel',
+        q_appstore: 'iphone_prototype',
+      };
+      const rewardItemId = triviaRewards[trivia.id];
+      if (!player.inventory) player.inventory = new Set(['turtleneck', 'idea_note']);
+      player.inventory.add('distortion_badge');
+      room.teamInventory?.add('distortion_badge');
+      if (rewardItemId) {
+        player.inventory.add(rewardItemId);
+        room.teamInventory?.add(rewardItemId);
+      }
       room.discoverers.push({
         uid: player.uid,
         nickname: player.nickname,
@@ -1485,6 +1540,7 @@ wss.on('connection', (ws) => {
         player.connected = true;
         player.status = 'active';
         player.lastActiveAt = now;
+        if (!player.inventory) player.inventory = new Set(['turtleneck', 'idea_note']);
       } else {
         if (room.lockedJoin) {
           sendJson(ws, { type: 'join_error', reason: '主持人已鎖定房間，目前暫停新同學加入。' });
@@ -1508,11 +1564,15 @@ wss.on('connection', (ws) => {
           lastActiveAt: now,
           lastMoveAt: now,
           lastInteractAt: 0,
+          lastChatAt: 0,
+          lastItemUseAt: 0,
           frozenUntil: 0,
           triviaCooldownUntil: 0,
           activeTrivia: null,
           achievements: new Set(),
           eggsFound: new Set(),
+          inventory: new Set(['turtleneck', 'idea_note']),
+          lastSticker: null,
           isBot: false,
         };
         room.players.set(uid, player);
@@ -1644,6 +1704,120 @@ wss.on('connection', (ws) => {
       player.role = nextRole;
       player.lastActiveAt = now;
       sendJson(ws, { type: 'role_switched', role: nextRole });
+      scheduleBroadcast(room);
+      return;
+    }
+
+    // 6c. 學生發送聊天公評與表情貼（套用髒話過濾、防學號外洩、禁言鎖定與發話節流）
+    if (msg.type === 'player_chat' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+
+      if (player.frozenUntil > now) {
+        sendJson(ws, { type: 'toast', tone: 'error', text: '被主持人冷凍期間暫停發言與發送貼圖。' });
+        return;
+      }
+      if (room.chatMuted) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '主持人目前已暫時關閉公頻發言！' });
+        return;
+      }
+      if (now - (player.lastChatAt || 0) < 1600) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '發言或貼表情貼太快囉，請稍候 2 秒！' });
+        return;
+      }
+
+      const sticker = msg.stickerId ? STICKERS.find((s) => s.id === msg.stickerId) : null;
+      const rawText = String(msg.text || '').replace(/\s+/g, ' ').trim();
+      const cleanText = Array.from(rawText).slice(0, 40).join('');
+
+      if (!cleanText && !sticker) return;
+      if (cleanText && containsProfanity(cleanText)) {
+        sendJson(ws, { type: 'toast', tone: 'error', text: '訊息包含不適當字詞，請保持友善討論！' });
+        return;
+      }
+      if (
+        cleanText &&
+        ((player.studentId && cleanText.toUpperCase().includes(player.studentId)) ||
+          /\b[A-Z]?\d{6,}\b/i.test(cleanText))
+      ) {
+        sendJson(ws, { type: 'toast', tone: 'error', text: '為保護隱私，請勿在公頻輸入學號或長串數字！' });
+        return;
+      }
+
+      player.lastActiveAt = now;
+      player.lastChatAt = now;
+      if (player.status === 'sleeping') player.status = 'active';
+
+      const displayText = cleanText || sticker.label;
+      player.lastSticker = {
+        emoji: sticker ? sticker.emoji : '💬',
+        label: displayText,
+        isItemEffect: false,
+        at: now,
+      };
+      room.chatMessages.unshift({
+        id: crypto.randomBytes(4).toString('hex'),
+        uid: player.uid,
+        nickname: player.nickname,
+        role: player.role,
+        text: displayText,
+        stickerEmoji: sticker ? sticker.emoji : '',
+        isHost: false,
+        isItemEffect: false,
+        at: now,
+      });
+      if (room.chatMessages.length > 30) room.chatMessages.length = 30;
+      scheduleBroadcast(room);
+      return;
+    }
+
+    // 6d. 學生從 RPG 道具欄使用／展示道具
+    if (msg.type === 'player_use_item' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+
+      if (player.frozenUntil > now) {
+        sendJson(ws, { type: 'toast', tone: 'error', text: '冷凍期間無法使用道具！' });
+        return;
+      }
+      const itemId = String(msg.itemId || '');
+      const item = ITEMS[itemId];
+      const owned = player.inventory?.has(itemId) || room.teamInventory?.has(itemId);
+      if (!item || !owned) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '背包中還沒有這項道具喔！' });
+        return;
+      }
+      if (now - (player.lastItemUseAt || 0) < 4000) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '道具共鳴冷卻中，請等 4 秒後再使用！' });
+        return;
+      }
+
+      player.lastActiveAt = now;
+      player.lastInteractAt = now;
+      player.lastItemUseAt = now;
+      if (player.status === 'sleeping') player.status = 'active';
+
+      player.lastSticker = {
+        emoji: item.icon,
+        label: `${item.name}｜${item.shout}`,
+        isItemEffect: true,
+        at: now,
+      };
+      room.chatMessages.unshift({
+        id: crypto.randomBytes(4).toString('hex'),
+        uid: player.uid,
+        nickname: player.nickname,
+        role: player.role,
+        text: `展示【${item.name}】：${item.shout}`,
+        stickerEmoji: item.icon,
+        isHost: false,
+        isItemEffect: true,
+        at: now,
+      });
+      if (room.chatMessages.length > 30) room.chatMessages.length = 30;
+      sendJson(ws, { type: 'toast', tone: 'good', text: `✨ 已在主舞台展示【${item.name}】！` });
       scheduleBroadcast(room);
       return;
     }
@@ -1840,6 +2014,8 @@ wss.on('connection', (ws) => {
             activeTrivia: null,
             achievements: new Set(),
             eggsFound: new Set(),
+            inventory: new Set(['turtleneck', 'idea_note']),
+            lastSticker: null,
             isBot: true,
           };
           room.players.set(uid, bot);
@@ -1892,6 +2068,49 @@ wss.on('connection', (ws) => {
         return;
       }
 
+      if (action === 'host_chat') {
+        const cleanText = String(msg.text || '').replace(/\s+/g, ' ').trim();
+        const textChars = Array.from(cleanText).slice(0, 60).join('');
+        const sticker = msg.stickerId ? STICKERS.find((s) => s.id === msg.stickerId) : null;
+        if (!textChars && !sticker) return;
+        room.chatMessages.unshift({
+          id: crypto.randomBytes(4).toString('hex'),
+          uid: 'host',
+          nickname: '主持人',
+          role: 'strategy',
+          text: textChars || sticker.label,
+          stickerEmoji: sticker ? sticker.emoji : '🎤',
+          isHost: true,
+          isItemEffect: false,
+          at: now,
+        });
+        if (room.chatMessages.length > 30) room.chatMessages.length = 30;
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'toggle_chat_mute') {
+        room.chatMuted = !room.chatMuted;
+        pushLog(room, room.chatMuted ? '🔇 主持人已暫時關閉學生公頻聊天。' : '💬 主持人已開放全班公頻聊天與貼圖！', 'info');
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'toggle_stage_chat') {
+        room.showStageChat = !room.showStageChat;
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'clear_chat') {
+        room.chatMessages = [];
+        for (const p of room.players.values()) {
+          p.lastSticker = null;
+        }
+        broadcastRoom(room, true);
+        return;
+      }
+
       if (action === 'reset_room') {
         const preservedSaves = room.saveHistory || [];
         const fresh = createRoom(room.code);
@@ -1906,6 +2125,8 @@ wss.on('connection', (ws) => {
           p.frozenUntil = 0;
           p.achievements = new Set();
           p.eggsFound = new Set();
+          p.inventory = new Set(['turtleneck', 'idea_note']);
+          p.lastSticker = null;
           p.status = 'active';
           fresh.players.set(uid, p);
           fresh.studentIndex.set(p.studentId, uid);

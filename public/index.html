@@ -116,6 +116,21 @@
         </div>
 
         <div class="panel-section">
+          <h2>💬 全班聊天公評與表情貼控管</h2>
+          <div class="btn-grid">
+            <button id="btnToggleStageChat" class="btn btn-sm btn-sage">📺 舞台彈幕：開</button>
+            <button id="btnToggleChatMute" class="btn btn-sm">💬 公頻發言：開放</button>
+          </div>
+          <div id="hostStickerRow" class="sticker-grid"></div>
+          <div id="hostChatList" class="chat-feed-list" style="max-height:155px;"></div>
+          <div class="chat-input-row">
+            <input id="inHostChat" class="input-text" maxlength="60" placeholder="以主持人身分發送公評…" autocomplete="off" />
+            <button id="btnHostChatSend" class="btn btn-sm btn-primary" style="white-space:nowrap;">🎤 發言</button>
+          </div>
+          <button id="btnClearChat" class="btn btn-sm">🧹 清空現場公評與貼圖</button>
+        </div>
+
+        <div class="panel-section">
           <h2>🤖 教室多人壓測與預演模擬</h2>
           <div class="btn-grid">
             <button id="btnSpawn8" class="btn btn-sm">+8 位模擬同學</button>
