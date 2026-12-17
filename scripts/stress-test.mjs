@@ -411,12 +411,43 @@ async function run() {
 
   scHost.send(JSON.stringify({ type: 'admin_action', action: 'toggle_chat_mute' }));
   await waitForMsg(pA, (m) => m.type === 'state' && m.state.chatMuted === true);
+  console.log('✅ RPG 道具欄展示、表情貼、聊天公評與隱私／禁言控制驗證通過');
+
+  // 12. 驗證歷史人物 NPC 互動與 Visual Novel 角色立繪／對話演出（走到 Wozniak NPC (5,3) 並觸發）
+  scHost.send(JSON.stringify({ type: 'admin_action', action: 'start_game' }));
+  await waitForMsg(pA, (m) => m.type === 'state' && m.state.phase === 'playing');
+  let curPos = { c: meA.c, r: meA.r };
+  const targetSteps = [];
+  // 先垂直移至 r=3，再水平移至 c=5，完全在可行走車庫 [2..6, 3..9] 內
+  while (curPos.r !== 3) {
+    const dr = curPos.r > 3 ? -1 : 1;
+    targetSteps.push({ dc: 0, dr });
+    curPos.r += dr;
+  }
+  while (curPos.c !== 5) {
+    const dc = curPos.c < 5 ? 1 : -1;
+    targetSteps.push({ dc, dr: 0 });
+    curPos.c += dc;
+  }
+  for (const step of targetSteps) {
+    pA.send(JSON.stringify({ type: 'player_move', dc: step.dc, dr: step.dr }));
+    await new Promise((r) => setTimeout(r, 560));
+  }
+  const npcCardP = waitForMsg(pA, (m) => m.type === 'story_card' && m.portraitUrl === '/assets/characters/char_woz.png');
+  const npcBeatP = waitForMsg(
+    scHost,
+    (m) => m.type === 'state' && m.state.solvedNodes?.includes('a1_npc_woz') && m.state.storyBeat?.speakerId === 'woz'
+  );
+  pA.send(JSON.stringify({ type: 'player_interact' }));
+  const [npcCard, npcStateMsg] = await Promise.all([npcCardP, npcBeatP]);
+  assert.ok(npcCard.speakerName.includes('Wozniak'));
+  assert.equal(npcStateMsg.state.storyBeat.portraitUrl, '/assets/characters/char_woz.png');
+  console.log('✅ 歷史人物 NPC 互動與 Visual Novel 角色立繪演出驗證通過');
 
   pA.close();
   pB.close();
   scHost.close();
-  console.log('✅ RPG 道具欄展示、表情貼、聊天公評與隱私／禁言控制驗證通過');
-  console.log('🎉 全部 40 人壓力測試、智慧隊友協力、單人模式、RPG 存讀檔與道具／聊天／貼圖驗證完美通過！');
+  console.log('🎉 全部 40 人壓力測試、智慧隊友協力、單人模式、RPG 存讀檔與人物互動劇院驗證完美通過！');
 }
 
 run().catch((err) => {

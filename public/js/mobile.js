@@ -1,4 +1,4 @@
-import { GRID, ROLES, ACTS, ITEMS, STICKERS } from './game-data.js';
+import { GRID, ROLES, CHARACTERS, ACTS, ITEMS, STICKERS } from './game-data.js';
 import { sanitizeNickname, splitGraphemes } from './profanity.js';
 import { RealtimeClient } from './transport.js';
 import {
@@ -50,7 +50,7 @@ for (const role of Object.values(ROLES)) {
   btn.dataset.role = role.id;
   btn.innerHTML = `
     <div style="display:flex;align-items:center;gap:8px;">
-      <img class="role-crest-img" src="${role.iconUrl}" alt="" />
+      <img class="role-chibi-img" src="${role.chibiUrl || role.iconUrl}" alt="" />
       <div style="display:flex;flex-direction:column;">
         <strong style="font-size:0.86rem; display:inline-flex; align-items:center; gap:5px;">
           <span class="role-dot" style="background:${role.color}; width:8px; height:8px;"></span>
@@ -219,6 +219,18 @@ function handleServerMessage(msg) {
   }
 
   if (msg.type === 'story_card') {
+    const spBox = document.getElementById('storySpeakerBox');
+    const spImg = document.getElementById('storyPortrait');
+    const spName = document.getElementById('storySpeakerName');
+    const spRole = document.getElementById('storySpeakerRole');
+    if (msg.portraitUrl && spBox && spImg) {
+      spImg.src = msg.portraitUrl;
+      spName.textContent = msg.speakerName || msg.title || '';
+      spRole.textContent = msg.speakerRole || '';
+      spBox.classList.remove('hidden');
+    } else if (spBox) {
+      spBox.classList.add('hidden');
+    }
     document.getElementById('storyBadge').textContent = msg.badge || '線索發現';
     document.getElementById('storyTitle').textContent = msg.title;
     document.getElementById('storyBody').textContent = msg.body;
@@ -439,18 +451,22 @@ function renderFogGrid(me) {
         cell.classList.add('wall');
       }
 
-      // 節點圖示（使用 Nanobanana3 去背插畫）
+      // 節點圖示（使用 Nanobanana3 去背插畫與動態 Q 版 NPC）
       const node = actDef.nodes.find((n) => n.c === c && n.r === r);
       if (node) {
         const isDone = solved.has(node.id);
-        if (node.iconUrl) {
-          cell.innerHTML = `<img class="fog-icon" src="${escapeHtml(node.iconUrl)}" alt="" style="${isDone && node.type !== 'act_portal' ? 'opacity:0.45;' : ''}" />` +
-            (isDone && node.type !== 'act_portal' ? '<span class="cell-badge" style="background:#2E7D5B;">✓</span>' : '');
+        const isNpc = node.type === 'npc';
+        const npcChibi = isNpc ? (CHARACTERS[node.speakerId || '']?.chibiUrl || node.iconUrl) : node.iconUrl;
+        if (npcChibi) {
+          cell.innerHTML = `<img class="fog-icon ${isNpc ? 'npc-sprite' : ''}" src="${escapeHtml(npcChibi)}" alt="" style="${isDone && node.type !== 'act_portal' ? (isNpc ? 'opacity:0.86;' : 'opacity:0.45;') : ''}" />` +
+            (isNpc
+              ? `<span class="cell-badge" style="background:${isDone ? '#2E7D5B' : '#F47742'};">${isDone ? '✓' : '!'}</span>`
+              : (isDone && node.type !== 'act_portal' ? '<span class="cell-badge" style="background:#2E7D5B;">✓</span>' : ''));
         } else {
           cell.textContent = isDone && node.type !== 'act_portal' ? '✓' : node.icon;
         }
         if (Math.abs(dc) <= 1 && Math.abs(dr) <= 1 && !nearbyNodeDesc) {
-          nearbyNodeDesc = `${node.title}：${node.hint || ''}`;
+          nearbyNodeDesc = `${isNpc ? '💬 ' : ''}${node.title}：${node.hint || ''}`;
         }
       }
 
@@ -463,7 +479,7 @@ function renderFogGrid(me) {
         cell.classList.add('is-me');
         const role = ROLES[me.role] || ROLES.hardware;
         cell.style.borderColor = role.color;
-        cell.innerHTML = `<img class="fog-me-icon" src="${escapeHtml(role.iconUrl)}" alt="" />` +
+        cell.innerHTML = `<img class="fog-me-chibi" src="${escapeHtml(role.chibiUrl || role.iconUrl)}" alt="" />` +
           (node && node.iconUrl ? `<img class="fog-badge-img" src="${escapeHtml(node.iconUrl)}" alt="" />` : node ? `<span class="cell-badge">${node.icon}</span>` : '');
       } else if (othersHere.length > 0) {
         const dot = document.createElement('span');
@@ -491,26 +507,57 @@ function renderVotePanel() {
   const v = latestState?.currentVote;
   if (latestState?.phase !== 'voting' || !v || !v.active) {
     panel.style.display = 'none';
+    panel.dataset.renderedVoteId = '';
     return;
   }
   panel.style.display = 'flex';
   const remSec = Math.max(0, Math.ceil((v.endsAt - Date.now()) / 1000));
+  if (panel.dataset.renderedVoteId === v.id) {
+    const timerEl = panel.querySelector('.vote-rem-sec');
+    if (timerEl) timerEl.textContent = `${remSec}s`;
+    panel.querySelectorAll('.vote-opt-btn').forEach((btn) => {
+      btn.classList.toggle('picked', myPickedVote === btn.dataset.optId);
+    });
+    return;
+  }
+  panel.dataset.renderedVoteId = v.id;
+
+  const leftCh = CHARACTERS[v.leftSpeaker || ''] || null;
+  const rightCh = CHARACTERS[v.rightSpeaker || ''] || null;
+  const sceneHtml = v.sceneUrl
+    ? `
+      <div class="vote-scene-wrap">
+        <img class="vote-scene-img" src="${escapeHtml(v.sceneUrl)}" alt="" />
+        <div class="vote-vs-bar">
+          ${leftCh ? `<img class="vote-speaker-ava" src="${escapeHtml(leftCh.portraitUrl)}" alt="${escapeHtml(leftCh.name)}" />` : '<span></span>'}
+          <span class="vote-vs-pill">VS</span>
+          ${rightCh ? `<img class="vote-speaker-ava" src="${escapeHtml(rightCh.portraitUrl)}" alt="${escapeHtml(rightCh.name)}" />` : '<span></span>'}
+        </div>
+      </div>
+    `
+    : '';
+
   panel.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;">
-      <strong style="color:var(--red);font-size:0.86rem;">🗳️ ${v.title}</strong>
-      <span class="mono" style="font-size:0.8rem;font-weight:800;">${remSec}s</span>
+      <strong style="color:var(--red);font-size:0.86rem;">🗳️ ${escapeHtml(v.title)}</strong>
+      <span class="mono vote-rem-sec" style="font-size:0.8rem;font-weight:800;">${remSec}s</span>
     </div>
-    <p style="margin:0;font-size:0.84rem;line-height:1.45;">${v.prompt}</p>
+    ${sceneHtml}
+    <p style="margin:0;font-size:0.84rem;line-height:1.45;">${escapeHtml(v.prompt)}</p>
   `;
-  for (const opt of v.options) {
+  v.options.forEach((opt, i) => {
     const b = document.createElement('button');
     b.className = 'vote-opt-btn' + (myPickedVote === opt.id ? ' picked' : '');
-    b.textContent = opt.label;
+    b.dataset.optId = opt.id;
+    const sp = i === 0 ? leftCh : rightCh;
+    b.innerHTML = sp
+      ? `<span style="display:flex;align-items:center;gap:8px;"><img src="${escapeHtml(sp.portraitUrl)}" style="width:28px;height:28px;border-radius:50%;object-fit:cover;border:1.5px solid var(--ink);flex-shrink:0;" alt="" /><span>${escapeHtml(opt.label)}</span></span>`
+      : escapeHtml(opt.label);
     b.addEventListener('click', () => {
       client?.send({ type: 'player_vote', option: opt.id });
     });
     panel.appendChild(b);
-  }
+  });
 }
 
 function renderAchievements(me) {

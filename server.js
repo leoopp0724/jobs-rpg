@@ -12,6 +12,8 @@ import {
   GRID,
   ROLES,
   ROLE_IDS,
+  CHARACTERS,
+  SCENES,
   ACTS,
   TRIVIA,
   ITEMS,
@@ -141,13 +143,22 @@ function pushLog(room, text, tone = 'info') {
   if (room.logs.length > 18) room.logs.length = 18;
 }
 
-function setStoryBeat(room, { badge, title, detail, actor = '' }) {
+function setStoryBeat(room, { badge, title, detail, actor = '', speakerId = '', sceneUrl = '' }) {
+  const defaultSpeaker = room?.act === 1 ? 'jobs_young' : 'jobs_keynote';
+  const sid = speakerId || defaultSpeaker;
+  const ch = CHARACTERS[sid] || null;
   room.storyBeat = {
     id: crypto.randomBytes(4).toString('hex'),
     badge: String(badge || '📜 劇情進展'),
     title: String(title || ''),
     detail: String(detail || ''),
     actor: String(actor || ''),
+    speakerId: sid,
+    speakerName: ch ? ch.name : '',
+    speakerRole: ch ? ch.roleTitle : '',
+    speakerColor: ch ? ch.color : '#F4C84C',
+    portraitUrl: ch ? ch.portraitUrl : '',
+    sceneUrl: sceneUrl ? String(sceneUrl) : '',
     at: Date.now(),
   };
 }
@@ -408,6 +419,9 @@ function buildPublicRoomState(room) {
         id: actDef.vote.id,
         title: actDef.vote.title,
         prompt: actDef.vote.prompt,
+        sceneUrl: actDef.vote.sceneUrl || '',
+        leftSpeaker: actDef.vote.leftSpeaker || '',
+        rightSpeaker: actDef.vote.rightSpeaker || '',
         options: actDef.vote.options,
         active: room.votes[room.act].active,
         endsAt: room.votes[room.act].endsAt,
@@ -528,6 +542,7 @@ function resetRoomForAct(room, nextAct) {
     badge: `ACT ${nextAct} 開幕`,
     title: `${ACTS[nextAct].title}（${ACTS[nextAct].years}）`,
     detail: ACTS[nextAct].subtitle || '新階段關鍵任務與劇情選擇正式展開！',
+    speakerId: nextAct === 1 ? 'jobs_young' : 'jobs_keynote',
   });
   emitAutoSave(room, {
     branchKey: `act${nextAct}_start`,
@@ -640,10 +655,12 @@ function finalizeVote(room) {
   const winOpt = actDef.vote.options.find((o) => o.id === winner);
   if (winOpt) {
     applyMetricsDelta(room, winOpt.delta);
+    const winSpeaker = winner === 'A' ? (actDef.vote.leftSpeaker || '') : (actDef.vote.rightSpeaker || '');
     setStoryBeat(room, {
       badge: `第 ${room.act} 幕關鍵決策結果`,
       title: `選項 ${winner} 勝出（${countA} vs ${countB}）`,
       detail: winOpt.effectText || winOpt.label,
+      speakerId: winSpeaker,
     });
     pushLog(room, `✅ 投票結算【${winner} 勝出】(${countA} vs ${countB})：${winOpt.effectText}`, 'act');
   }
@@ -768,6 +785,7 @@ function performRelayDelivery(room, player, node) {
       title: node.title || '關鍵原型機完成組裝',
       detail: node.successLog,
       actor: player.nickname,
+      speakerId: node.speakerId || '',
     });
     emitAutoSave(room, {
       branchKey: `act${room.act}_relay_${node.id}`,
@@ -782,6 +800,7 @@ function performRelayDelivery(room, player, node) {
       title: `${player.nickname} 送達組件至【${node.title || '中央組裝檯'}】`,
       detail: '原型組件已就位，還差最後組件即可啟動下一階段！',
       actor: player.nickname,
+      speakerId: node.speakerId || '',
     });
   }
   return true;
@@ -800,10 +819,15 @@ function handlePlayerInteract(room, player, ws) {
   }
 
   const actDef = ACTS[room.act];
-  // 找玩家位置周圍距離 <= 1 的節點
-  const nearby = actDef.nodes.filter(
-    (n) => Math.abs(n.c - player.c) <= 1 && Math.abs(n.r - player.r) <= 1
-  );
+  // 找玩家位置周圍距離 <= 1 的節點，並優先觸發距離最近者（同格優先，任務節點優先於純對話 NPC）
+  const nearby = actDef.nodes
+    .filter((n) => Math.abs(n.c - player.c) <= 1 && Math.abs(n.r - player.r) <= 1)
+    .sort((a, b) => {
+      const da = Math.abs(a.c - player.c) + Math.abs(a.r - player.r);
+      const db = Math.abs(b.c - player.c) + Math.abs(b.r - player.r);
+      if (da !== db) return da - db;
+      return (a.type === 'npc' ? 1 : 0) - (b.type === 'npc' ? 1 : 0);
+    });
 
   if (nearby.length === 0) {
     sendJson(ws, { type: 'toast', tone: 'info', text: '附近沒有可互動的物件或機關喔！' });
@@ -844,6 +868,7 @@ function handlePlayerInteract(room, player, ws) {
         title: `${player.nickname} 取得【${node.itemLabel}】`,
         detail: '正在將關鍵組件帶往中央組裝檯進行整合！',
         actor: player.nickname,
+        speakerId: node.speakerId || '',
       });
       pushLog(room, `🔑 ${player.nickname} 拾取了【${node.itemLabel}】${proxyNote}！`, 'good');
       sendJson(ws, { type: 'toast', tone: 'good', text: `已取得「${node.itemLabel}」${proxyNote}！快帶往中央組裝檯！` });
@@ -909,6 +934,7 @@ function handlePlayerInteract(room, player, ws) {
         player.inventory.add(eggReward);
         room.teamInventory?.add(eggReward);
       }
+      const ch = CHARACTERS[node.speakerId || ''] || null;
       if (!room.solvedNodes.has(node.id)) {
         room.solvedNodes.add(node.id);
         applyMetricsDelta(room, node.metricsDelta);
@@ -925,6 +951,7 @@ function handlePlayerInteract(room, player, ws) {
           title: node.title,
           detail: node.story || '解鎖賈伯斯創業史珍貴逸事與企管洞見！',
           actor: player.nickname,
+          speakerId: node.speakerId || '',
         });
         pushLog(room, `🥚 ${player.nickname} 發現隱藏彩蛋【${node.title}】！`, 'egg');
       }
@@ -933,12 +960,16 @@ function handlePlayerInteract(room, player, ws) {
         title: node.title,
         body: node.story,
         badge: '隱藏彩蛋發現！',
+        speakerName: ch?.name || '',
+        speakerRole: ch?.roleTitle || '',
+        portraitUrl: ch?.portraitUrl || '',
       });
       scheduleBroadcast(room);
       return;
     }
 
     if (node.type === 'role_clue') {
+      const ch = CHARACTERS[node.speakerId || ''] || null;
       if (node.role === player.role) {
         const firstTime = !player.achievements.has(node.achId);
         player.achievements.add(node.achId);
@@ -951,6 +982,7 @@ function handlePlayerInteract(room, player, ws) {
             title: node.title,
             detail: node.story || '解鎖團隊關鍵職能覺醒成就！',
             actor: player.nickname,
+            speakerId: node.speakerId || '',
           });
           pushLog(room, `⭐ ${player.nickname} 完成專屬支線【${node.title}】！`, 'good');
         }
@@ -959,6 +991,9 @@ function handlePlayerInteract(room, player, ws) {
           title: node.title,
           body: node.story,
           badge: '個人專屬成就解鎖！',
+          speakerName: ch?.name || '',
+          speakerRole: ch?.roleTitle || '',
+          portraitUrl: ch?.portraitUrl || '',
         });
         scheduleBroadcast(room);
         return;
@@ -969,9 +1004,40 @@ function handlePlayerInteract(room, player, ws) {
           title: node.title,
           body: `${node.story}\n\n（這是【${roleName}】的專屬成就線索，單人測試可於下方切換職能來收集！）`,
           badge: `${roleName} 專屬線索`,
+          speakerName: ch?.name || '',
+          speakerRole: ch?.roleTitle || '',
+          portraitUrl: ch?.portraitUrl || '',
         });
         return;
       }
+    }
+
+    if (node.type === 'npc') {
+      const ch = CHARACTERS[node.speakerId || ''] || null;
+      const firstTalk = !room.solvedNodes.has(node.id);
+      if (firstTalk) {
+        room.solvedNodes.add(node.id);
+        applyMetricsDelta(room, node.metricsDelta);
+        pushLog(room, `💬 ${player.nickname} 與【${ch?.name || node.title}】對話，取得關鍵企管洞察！`, 'good');
+      }
+      setStoryBeat(room, {
+        badge: firstTalk ? '人物互動・劇情觸發' : '人物對話回顧',
+        title: ch?.name || node.title,
+        detail: node.story || node.hint,
+        actor: player.nickname,
+        speakerId: node.speakerId || '',
+      });
+      sendJson(ws, {
+        type: 'story_card',
+        badge: ch?.roleTitle || '人物對話事件',
+        title: node.title,
+        body: node.story,
+        speakerName: ch?.name || node.title,
+        speakerRole: ch?.roleTitle || '',
+        portraitUrl: ch?.portraitUrl || '',
+      });
+      scheduleBroadcast(room);
+      return;
     }
 
     if (node.type === 'act_portal') {
@@ -1057,11 +1123,13 @@ function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
         act: room.act,
         at: now,
       });
+      const ch = CHARACTERS[node.speakerId || ''] || null;
       setStoryBeat(room, {
         badge: node.unlocksGate ? '解答關鍵謎題・解鎖大門！' : '快問快答突破！',
         title: node.title,
         detail: node.story || node.successLog || '團隊解開關鍵商業與產品里程碑！',
         actor: player.nickname,
+        speakerId: node.speakerId || '',
       });
       pushLog(room, `💡 ${player.nickname} 答對快問快答，開啟【${node.title}】！`, 'good');
       if (node.unlocksGate) {
@@ -1075,11 +1143,14 @@ function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
       }
       scheduleBroadcast(room);
     }
+    const chRes = CHARACTERS[node.speakerId || ''] || null;
     sendJson(ws, {
       type: 'trivia_result',
       correct: true,
       message: trivia.explanation,
       cooldownSec: 0,
+      speakerName: chRes?.name || '',
+      portraitUrl: chRes?.portraitUrl || '',
     });
   } else {
     player.triviaCooldownUntil = now + TRIVIA_COOLDOWN_MS;
@@ -1148,6 +1219,7 @@ setInterval(() => {
               title: node.title || '全員信念共振達成',
               detail: node.successLog,
               actor: holders.slice(0, 3).join('、'),
+              speakerId: node.speakerId || '',
             });
             emitAutoSave(room, {
               branchKey: `act${room.act}_charge_${node.id}`,
@@ -1839,6 +1911,7 @@ wss.on('connection', (ws) => {
           badge: 'ACT 1 開幕',
           title: '1976 年 Los Altos 車庫創業',
           detail: '全班化身初代 Apple 團隊，尋找啟動藍圖與第一筆天使資金！',
+          speakerId: 'jobs_young',
         });
         emitAutoSave(room, {
           branchKey: 'act1_start',

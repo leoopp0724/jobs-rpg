@@ -19,6 +19,7 @@ export const ROLES = {
     color: '#438CC8',
     icon: '⚙',
     iconUrl: '/assets/icons/role_hardware.png',
+    chibiUrl: '/assets/characters/chibi_hardware.png',
     archetype: 'Wozniak 路線',
     desc: '掌管電路、電源穩定性與製造良率，解決「能不能做」的硬核工程問題。',
     achievements: [
@@ -33,6 +34,7 @@ export const ROLES = {
     color: '#F47742',
     icon: '✦',
     iconUrl: '/assets/icons/role_design.png',
+    chibiUrl: '/assets/characters/chibi_design.png',
     archetype: 'Reed／Ive 路線',
     desc: '執著於字型、工業造型與直覺互動，讓科技跨過一般人的使用門檻。',
     achievements: [
@@ -47,6 +49,7 @@ export const ROLES = {
     color: '#F4C84C',
     icon: '★',
     iconUrl: '/assets/icons/role_strategy.png',
+    chibiUrl: '/assets/characters/chibi_strategy.png',
     archetype: 'Jobs／行銷路線',
     desc: '決定定價、通路與價值翻譯，回答「有沒有人買」與「如何建立平台」。',
     achievements: [
@@ -61,6 +64,7 @@ export const ROLES = {
     color: '#82A391',
     icon: '⚖',
     iconUrl: '/assets/icons/role_ops.png',
+    chibiUrl: '/assets/characters/chibi_ops.png',
     archetype: '團隊／董事會路線',
     desc: '守住現金流、產品線聚焦與董事會治理，在「現實扭曲力場」下保護團隊。',
     achievements: [
@@ -71,6 +75,63 @@ export const ROLES = {
 };
 
 export const ROLE_IDS = Object.keys(ROLES);
+
+export const CHARACTERS = {
+  jobs_young: {
+    id: 'jobs_young',
+    name: '年輕時期賈伯斯',
+    roleTitle: 'Apple 共同創辦人（1976–1985）',
+    color: '#F47742',
+    portraitUrl: '/assets/characters/char_jobs_young.png',
+    chibiUrl: '/assets/characters/chibi_jobs_young.png',
+  },
+  jobs_keynote: {
+    id: 'jobs_keynote',
+    name: '發表會時期賈伯斯',
+    roleTitle: 'Apple 執行長與產品建築師（1997–2011）',
+    color: '#F4C84C',
+    portraitUrl: '/assets/characters/char_jobs_keynote.png',
+    chibiUrl: '/assets/characters/chibi_jobs_keynote.png',
+  },
+  woz: {
+    id: 'woz',
+    name: 'Steve Wozniak',
+    roleTitle: '共同創辦人・硬體傳奇工程師',
+    color: '#438CC8',
+    portraitUrl: '/assets/characters/char_woz.png',
+    chibiUrl: '/assets/characters/chibi_woz.png',
+  },
+  ive: {
+    id: 'ive',
+    name: 'Jony Ive',
+    roleTitle: '首席工業設計副總裁',
+    color: '#F47742',
+    portraitUrl: '/assets/characters/char_ive.png',
+    chibiUrl: '/assets/characters/chibi_design.png',
+  },
+  board: {
+    id: 'board',
+    name: 'Sculley 與董事會',
+    roleTitle: 'Apple 制度治理與董事會代表',
+    color: '#82A391',
+    portraitUrl: '/assets/characters/char_board.png',
+    chibiUrl: '/assets/characters/chibi_board.png',
+  },
+  gates: {
+    id: 'gates',
+    name: 'Bill Gates',
+    roleTitle: 'Microsoft 執行長・宿敵與救命夥伴',
+    color: '#5C9EAD',
+    portraitUrl: '/assets/characters/char_gates.png',
+    chibiUrl: '/assets/characters/chibi_gates.png',
+  },
+};
+
+export const SCENES = {
+  act1_boardroom: '/assets/scenes/scene_act1_boardroom.jpg',
+  act2_negotiation: '/assets/scenes/scene_act2_negotiation.jpg',
+  act3_keynote: '/assets/scenes/scene_act3_keynote.jpg',
+};
 
 // 輔助：將矩陣範圍加入可行走格
 function rectCells(c1, r1, c2, r2) {
@@ -134,11 +195,48 @@ export const ACTS = {
     ],
     nodes: [
       {
+        id: 'a1_npc_woz',
+        type: 'npc',
+        speakerId: 'woz',
+        c: 5, r: 3,
+        icon: '💬',
+        iconUrl: '/assets/characters/chibi_woz.png',
+        title: 'Steve Wozniak',
+        hint: '與共同創辦人 Wozniak 對話，聽聽車庫創業背後的工程浪漫與難題。',
+        story: '「我原本只想做一塊讓同好眼睛一亮的極簡電路板，但 Steve 堅持把它做成每個人插電就能用的完整產品！你們如果找齊零件與訂單，我來幫你們焊接組裝！」',
+        metricsDelta: { product: 3, survival: 2, team: 3 },
+      },
+      {
+        id: 'a1_npc_jobs',
+        type: 'npc',
+        speakerId: 'jobs_young',
+        c: 12, r: 6,
+        icon: '💬',
+        iconUrl: '/assets/characters/chibi_jobs_young.png',
+        title: '年輕時期賈伯斯',
+        hint: '直擊 1984 現實扭曲力場：與年輕賈伯斯對話。',
+        story: '「不要跟我說『業界都這樣做』！Macintosh 不是冷冰冰的機器，它必須有優雅的書法字型與靈魂。就算團隊覺得我瘋了，我們也要造出讓宇宙留下凹痕的產品！」',
+        metricsDelta: { product: 4, survival: 0, team: -2 },
+      },
+      {
+        id: 'a1_npc_board',
+        type: 'npc',
+        speakerId: 'board',
+        c: 19, r: 4,
+        icon: '💬',
+        iconUrl: '/assets/characters/chibi_board.png',
+        title: 'Sculley 與董事會',
+        hint: '聽聽執行長與董事會對 1985 年組織危機的看法。',
+        story: '「Apple III 剛因品管失敗召回，Lisa 定價 $9,995 又嚴重滯銷。Mac 團隊卻日夜被逼著重改規格……沒有營運紀律與分工，再偉大的願景也會拖垮公司。」',
+        metricsDelta: { product: 0, survival: 4, team: 4 },
+      },
+      {
         id: 'a1_item_board',
         type: 'pickup',
         itemId: 'woz_board',
         itemLabel: 'Wozniak 電路板',
         requiredRole: 'hardware',
+        speakerId: 'woz',
         c: 3, r: 4,
         icon: '🔌',
         iconUrl: '/assets/icons/woz_board.png',
@@ -152,6 +250,7 @@ export const ACTS = {
         itemId: 'byteshop_order',
         itemLabel: 'Byte Shop 50 台訂單',
         requiredRole: 'strategy',
+        speakerId: 'jobs_young',
         c: 5, r: 8,
         icon: '📜',
         iconUrl: '/assets/icons/byteshop_order.png',
@@ -162,6 +261,7 @@ export const ACTS = {
       {
         id: 'a1_workbench',
         type: 'relay',
+        speakerId: 'woz',
         c: 4, r: 5,
         icon: '🛠',
         iconUrl: '/assets/icons/node_relay.png',
@@ -175,6 +275,7 @@ export const ACTS = {
       {
         id: 'a1_chest_apple3',
         type: 'trivia_chest',
+        speakerId: 'board',
         c: 10, r: 3,
         icon: '📦',
         iconUrl: '/assets/icons/apple3_report.png',
@@ -187,6 +288,7 @@ export const ACTS = {
       {
         id: 'a1_egg_wayne',
         type: 'easter_egg',
+        speakerId: 'woz',
         hiddenV2: true,
         c: 11, r: 9,
         icon: '💵',
@@ -200,6 +302,7 @@ export const ACTS = {
       {
         id: 'a1_ach_hw_garage',
         type: 'role_clue',
+        speakerId: 'woz',
         role: 'hardware',
         achId: 'hw_apple1',
         c: 2, r: 4,
@@ -211,6 +314,7 @@ export const ACTS = {
       {
         id: 'a1_ach_st_visicalc',
         type: 'role_clue',
+        speakerId: 'jobs_young',
         role: 'strategy',
         achId: 'st_visicalc',
         c: 14, r: 4,
@@ -222,6 +326,7 @@ export const ACTS = {
       {
         id: 'a1_chest_lisa',
         type: 'trivia_chest',
+        speakerId: 'board',
         c: 20, r: 3,
         icon: '💎',
         iconUrl: '/assets/icons/lisa_price_tag.png',
@@ -233,6 +338,7 @@ export const ACTS = {
       {
         id: 'a1_ach_ds_reed',
         type: 'role_clue',
+        speakerId: 'jobs_young',
         role: 'design',
         achId: 'ds_reed',
         c: 21, r: 8,
@@ -244,6 +350,7 @@ export const ACTS = {
       {
         id: 'a1_vote_portal',
         type: 'act_portal',
+        speakerId: 'board',
         c: 19, r: 6,
         icon: '🗳️',
         iconUrl: '/assets/icons/node_portal.png',
@@ -255,6 +362,9 @@ export const ACTS = {
       id: 'vote_act1',
       title: '全班抉擇 #1｜1985 年的 Macintosh 危機',
       prompt: 'Mac 銷量不如預期，執行長 John Sculley 與董事會要求你交出營運實權、改由制度化團隊主導。身為賈伯斯與核心團隊，你會怎麼選？',
+      sceneUrl: '/assets/scenes/scene_act1_boardroom.jpg',
+      leftSpeaker: 'jobs_young',
+      rightSpeaker: 'board',
       durationSec: 25,
       options: [
         {
@@ -306,8 +416,45 @@ export const ACTS = {
     ],
     nodes: [
       {
+        id: 'a2_npc_pixar',
+        type: 'npc',
+        speakerId: 'jobs_young',
+        c: 4, r: 8,
+        icon: '💬',
+        iconUrl: '/assets/characters/chibi_jobs_young.png',
+        title: '流亡期的賈伯斯（Pixar）',
+        hint: '與正在砸重金熬過 Pixar 十年低潮的賈伯斯對話。',
+        story: '「離開 Apple 是人生最苦的一劑良藥。我投了 1,000 萬美元接手 Pixar，連虧將近十年，但《玩具總動員》證明好內容能撐過時間考驗！」',
+        metricsDelta: { product: 3, survival: 2, team: 3 },
+      },
+      {
+        id: 'a2_npc_next_return',
+        type: 'npc',
+        speakerId: 'jobs_keynote',
+        c: 12, r: 3,
+        icon: '💬',
+        iconUrl: '/assets/characters/chibi_jobs_keynote.png',
+        title: '回歸前夕賈伯斯（NeXT）',
+        hint: '了解他如何果斷停掉 NeXT 硬體產線，專注作業系統翻盤。',
+        story: '「NeXT 方塊賣得不理想，但我學會『棄硬轉軟』與組織聚焦！1997 年 Apple 只剩幾個月現金——先砍掉七成冗余產品，我們才有辦法活下來。」',
+        metricsDelta: { product: 3, survival: 4, team: 2 },
+      },
+      {
+        id: 'a2_npc_gates',
+        type: 'npc',
+        speakerId: 'gates',
+        c: 21, r: 4,
+        icon: '💬',
+        iconUrl: '/assets/characters/chibi_gates.png',
+        title: 'Bill Gates（Microsoft 執行長）',
+        hint: '聽聽當年死對頭微軟開出 1.5 億美元條件時的盤算。',
+        story: '「Steve 打來談和解與投資時，業界都跌破眼鏡！微軟需要一個健康的 Apple 維持 Mac 版 Office 生態，而我們也要求把 IE 設為預設瀏覽器。」',
+        metricsDelta: { product: 0, survival: 5, team: 2 },
+      },
+      {
         id: 'a2_chest_pixar',
         type: 'trivia_chest',
+        speakerId: 'jobs_young',
         c: 2, r: 3,
         icon: '🎬',
         iconUrl: '/assets/icons/pixar_reel.png',
@@ -319,6 +466,7 @@ export const ACTS = {
       {
         id: 'a2_egg_cern',
         type: 'easter_egg',
+        speakerId: 'woz',
         hiddenV2: true,
         c: 10, r: 3,
         icon: '🌐',
@@ -332,6 +480,7 @@ export const ACTS = {
       {
         id: 'a2_ach_hw_cern',
         type: 'role_clue',
+        speakerId: 'woz',
         role: 'hardware',
         achId: 'hw_next_cern',
         c: 14, r: 3,
@@ -343,6 +492,7 @@ export const ACTS = {
       {
         id: 'a2_charge_next',
         type: 'charge_circle',
+        speakerId: 'jobs_keynote',
         c: 12, r: 6,
         radius: 1, // 包含周圍 3x3 區域方便多人站入
         requiredCount: 3,
@@ -358,6 +508,7 @@ export const ACTS = {
       {
         id: 'a2_ach_op_2x2',
         type: 'role_clue',
+        speakerId: 'jobs_keynote',
         role: 'ops',
         achId: 'op_2x2',
         c: 19, r: 4,
@@ -369,6 +520,7 @@ export const ACTS = {
       {
         id: 'a2_chest_1997',
         type: 'trivia_chest',
+        speakerId: 'gates',
         c: 21, r: 7,
         icon: '📉',
         iconUrl: '/assets/icons/ms_contract.png',
@@ -380,6 +532,7 @@ export const ACTS = {
       {
         id: 'a2_vote_portal',
         type: 'act_portal',
+        speakerId: 'gates',
         c: 20, r: 6,
         icon: '🤝',
         iconUrl: '/assets/icons/node_portal.png',
@@ -391,6 +544,9 @@ export const ACTS = {
       id: 'vote_act2',
       title: '全班抉擇 #2｜1997.08.06 對手微軟的 1.5 億美元（簡報 P19）',
       prompt: 'Apple 連年虧損、瀕臨破產，長期死對頭 Microsoft 願投資 1.5 億美元購買無投票權股票，並承諾續推 Mac 版 Office，但要求 IE 成為 Mac 預設瀏覽器。你接受嗎？',
+      sceneUrl: '/assets/scenes/scene_act2_negotiation.jpg',
+      leftSpeaker: 'jobs_keynote',
+      rightSpeaker: 'gates',
       durationSec: 25,
       options: [
         {
@@ -442,8 +598,45 @@ export const ACTS = {
     ],
     nodes: [
       {
+        id: 'a3_npc_woz',
+        type: 'npc',
+        speakerId: 'woz',
+        c: 4, r: 6,
+        icon: '💬',
+        iconUrl: '/assets/characters/chibi_woz.png',
+        title: 'Steve Wozniak（老友回訪）',
+        hint: '聽老搭檔 Wozniak 談回歸後的 Steve 如何兼顧美學與停損紀律。',
+        story: '「看到他在 G4 Cube 賣不好後一年內果斷停損，卻把全力押在『把 1,000 首歌放進口袋』的 iPod × iTunes 生態系，我知道那個更成熟的領導者回來了。」',
+        metricsDelta: { product: 3, survival: 4, team: 3 },
+      },
+      {
+        id: 'a3_npc_keynote',
+        type: 'npc',
+        speakerId: 'jobs_keynote',
+        c: 11, r: 7,
+        icon: '💬',
+        iconUrl: '/assets/characters/chibi_jobs_keynote.png',
+        title: '發表會舞台上的賈伯斯',
+        hint: '站在 2007 Macworld 舞台後台，聽他演練《One More Thing》。',
+        story: '「今天我們要一起改寫歷史！寬螢幕 iPod、革命性手機、突破性上網裝置——這不是三個分開的產品，它叫作 iPhone！站在聚光燈裡等大家集氣上場吧！」',
+        metricsDelta: { product: 5, survival: 3, team: 0 },
+      },
+      {
+        id: 'a3_npc_board',
+        type: 'npc',
+        speakerId: 'board',
+        c: 20, r: 4,
+        icon: '💬',
+        iconUrl: '/assets/characters/chibi_board.png',
+        title: '評議委員會代表',
+        hint: '聽取外界對賈伯斯管理與治理評價的正反總結。',
+        story: '「他打造了史上最具價值的生態系，但也帶來極端高壓工作節奏與選擇權回溯的治理教訓。這正是《創新悖論》最難的一課。」',
+        metricsDelta: { product: 0, survival: 3, team: 5 },
+      },
+      {
         id: 'a3_chest_cube',
         type: 'trivia_chest',
+        speakerId: 'ive',
         c: 3, r: 3,
         icon: '🧊',
         iconUrl: '/assets/icons/g4_cube_lens.png',
@@ -455,6 +648,7 @@ export const ACTS = {
       {
         id: 'a3_ach_ds_cube',
         type: 'role_clue',
+        speakerId: 'ive',
         role: 'design',
         achId: 'ds_cube',
         c: 2, r: 4,
@@ -466,6 +660,7 @@ export const ACTS = {
       {
         id: 'a3_chest_ipod',
         type: 'trivia_chest',
+        speakerId: 'ive',
         c: 3, r: 8,
         icon: '🎧',
         iconUrl: '/assets/icons/ipod_wheel.png',
@@ -477,6 +672,7 @@ export const ACTS = {
       {
         id: 'a3_ach_st_ipod',
         type: 'role_clue',
+        speakerId: 'jobs_keynote',
         role: 'strategy',
         achId: 'st_ipod',
         c: 4, r: 8,
@@ -488,6 +684,7 @@ export const ACTS = {
       {
         id: 'a3_charge_keynote',
         type: 'charge_circle',
+        speakerId: 'jobs_keynote',
         c: 12, r: 4,
         radius: 2, // 覆蓋舞台三合一光圈 (10..14, 3..5)
         requiredCount: 3,
@@ -503,6 +700,7 @@ export const ACTS = {
       {
         id: 'a3_chest_praise',
         type: 'trivia_chest',
+        speakerId: 'ive',
         c: 19, r: 3,
         icon: '🏅',
         iconUrl: '/assets/icons/iphone_prototype.png',
@@ -514,6 +712,7 @@ export const ACTS = {
       {
         id: 'a3_ach_op_options',
         type: 'role_clue',
+        speakerId: 'board',
         role: 'ops',
         achId: 'op_options',
         c: 19, r: 8,
@@ -525,6 +724,7 @@ export const ACTS = {
       {
         id: 'a3_vote_portal',
         type: 'act_portal',
+        speakerId: 'jobs_keynote',
         c: 21, r: 6,
         icon: '⚖️',
         iconUrl: '/assets/icons/node_portal.png',
@@ -536,6 +736,9 @@ export const ACTS = {
       id: 'vote_act3',
       title: '全班終極抉擇 #3｜你願意在賈伯斯領導的公司工作嗎？（簡報 P36）',
       prompt: '你已經親身體驗過他的創新魔力、現實扭曲力場與高壓治理。如果是你，願意加入賈伯斯帶領的團隊一起改變世界嗎？',
+      sceneUrl: '/assets/scenes/scene_act3_keynote.jpg',
+      leftSpeaker: 'jobs_keynote',
+      rightSpeaker: 'ive',
       durationSec: 25,
       options: [
         {

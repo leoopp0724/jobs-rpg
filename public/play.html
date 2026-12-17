@@ -184,12 +184,19 @@
     </div>
   </div>
 
-  <!-- 史料與彩蛋閱讀彈窗 -->
+  <!-- 史料、人物對話與彩蛋視覺小說彈窗 -->
   <div id="storyModal" class="modal-backdrop hidden">
-    <div class="modal-card">
+    <div class="modal-card vn-modal-card">
+      <div id="storySpeakerBox" class="story-speaker-box hidden">
+        <img id="storyPortrait" class="story-portrait-img" src="" alt="" />
+        <div class="story-speaker-meta">
+          <strong id="storySpeakerName"></strong>
+          <span id="storySpeakerRole"></span>
+        </div>
+      </div>
       <span id="storyBadge" class="room-pill" style="align-self:flex-start; background:var(--gold);">彩蛋發現</span>
       <h3 id="storyTitle" style="margin:0; font-size:1.1rem;"></h3>
-      <p id="storyBody" style="margin:0; font-size:0.92rem; line-height:1.6; white-space:pre-line;"></p>
+      <p id="storyBody" style="margin:0; font-size:0.92rem; line-height:1.65; white-space:pre-line;"></p>
       <button id="btnStoryClose" class="btn btn-primary" style="justify-content:center;">收下線索並繼續探索</button>
     </div>
   </div>
