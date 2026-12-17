@@ -172,6 +172,35 @@ export class AudioEngine {
       [261.63, 329.63, 392.0, 523.25, 659.25].forEach((f, idx) =>
         this.playTone(f, 1.1, 'sine', 'sfx', 0.24, idx * 0.12)
       );
+    } else if (kind === 'talk') {
+      const pitch = 720 + Math.floor(Math.random() * 140);
+      this.playTone(pitch, 0.045, 'triangle', 'sfx', 0.11, 0);
+    } else if (kind === 'battle') {
+      [196.0, 233.08, 293.66, 392.0].forEach((f, idx) =>
+        this.playTone(f, 0.48, idx === 0 ? 'sawtooth' : 'triangle', 'sfx', 0.19, idx * 0.04)
+      );
+    } else if (kind === 'hit') {
+      const t0 = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(165, t0);
+      osc.frequency.exponentialRampToValueAtTime(48, t0 + 0.16);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.exponentialRampToValueAtTime(0.32, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.2);
+      this.playTone(520, 0.06, 'square', 'sfx', 0.16, 0);
+    } else if (kind === 'seal') {
+      this.playTone(130, 0.28, 'sawtooth', 'sfx', 0.22, 0);
+      this.playTone(92, 0.35, 'triangle', 'sfx', 0.26, 0.06);
+      this.playTone(260, 0.09, 'square', 'sfx', 0.16, 0.14);
+    } else if (kind === 'pose') {
+      this.playTone(659.25, 0.08, 'sine', 'sfx', 0.15, 0);
+      this.playTone(880.0, 0.1, 'sine', 'sfx', 0.14, 0.05);
     }
   }
 }

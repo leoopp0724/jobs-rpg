@@ -1,4 +1,4 @@
-import { GRID, ROLES, CHARACTERS, ACTS, ITEMS, STICKERS } from './game-data.js';
+import { GRID, ROLES, ROLE_WEIGHTS, CHARACTERS, ACTS, ITEMS, STICKERS, PLAYER_ACTIONS } from './game-data.js';
 import { sanitizeNickname, splitGraphemes } from './profanity.js';
 import { RealtimeClient } from './transport.js';
 import {
@@ -26,7 +26,6 @@ function getOrCreateDeviceToken() {
 }
 
 const deviceToken = getOrCreateDeviceToken();
-let selectedRole = '';
 let client = null;
 let myUid = null;
 let myRole = null;
@@ -41,36 +40,25 @@ inRoom.value = localStorage.getItem('jobs_rpg_last_room') || inRoom.value;
 document.getElementById('inStudentId').value = localStorage.getItem('jobs_rpg_last_sid') || '';
 document.getElementById('inNickname').value = localStorage.getItem('jobs_rpg_last_nick') || '';
 
-// 渲染職能選擇器
-const rolePicker = document.getElementById('rolePicker');
-for (const role of Object.values(ROLES)) {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'role-option';
-  btn.dataset.role = role.id;
-  btn.innerHTML = `
-    <div style="display:flex;align-items:center;gap:8px;">
+// 渲染蘋果史實職能比例說明卡（由系統進房隨機分配）
+const roleWeightInfo = document.getElementById('roleWeightInfo');
+if (roleWeightInfo) {
+  for (const role of Object.values(ROLES)) {
+    const pct = Math.round((ROLE_WEIGHTS?.[role.id] || 0.25) * 100);
+    const pill = document.createElement('div');
+    pill.className = 'role-weight-pill';
+    pill.innerHTML = `
       <img class="role-chibi-img" src="${role.chibiUrl || role.iconUrl}" alt="" />
-      <div style="display:flex;flex-direction:column;">
-        <strong style="font-size:0.86rem; display:inline-flex; align-items:center; gap:5px;">
+      <div style="display:flex;flex-direction:column;min-width:0;">
+        <strong style="font-size:0.82rem; display:inline-flex; align-items:center; gap:4px;">
           <span class="role-dot" style="background:${role.color}; width:8px; height:8px;"></span>
           ${role.name}
         </strong>
-        <span style="font-size:0.72rem;color:var(--ink-muted);">${role.archetype}</span>
+        <span style="font-size:0.7rem;color:var(--ink-muted);">配置比例 ${pct}% · ${role.archetype}</span>
       </div>
-    </div>
-  `;
-  btn.addEventListener('click', () => {
-    const already = btn.classList.contains('selected');
-    document.querySelectorAll('.role-option').forEach((el) => el.classList.remove('selected'));
-    if (!already) {
-      btn.classList.add('selected');
-      selectedRole = role.id;
-    } else {
-      selectedRole = '';
-    }
-  });
-  rolePicker.appendChild(btn);
+    `;
+    roleWeightInfo.appendChild(pill);
+  }
 }
 
 // 即時字數計數
@@ -126,7 +114,6 @@ document.getElementById('btnJoin').addEventListener('click', () => {
           studentId,
           nickname: nickCheck.value,
           deviceToken,
-          preferredRole: selectedRole,
         });
       }
     },
@@ -153,6 +140,7 @@ function handleServerMessage(msg) {
     document.getElementById('hdrBadge').textContent = role.shortTag;
     document.getElementById('hdrBadge').style.background = role.color;
     document.getElementById('hdrBadge').style.color = '#FFFFFF';
+    showToast(`🎲 已依史實比例隨機配發職務：【${role.name}】！同職能夥伴可見專屬支線。`, 'good');
     renderAll();
     return;
   }
@@ -279,13 +267,29 @@ function renderMissionCompass(me) {
     dirEl.textContent = '';
     return;
   }
+  if (latestState.phase === 'cutscene') {
+    const cs = latestState.activeCutscene;
+    const promptRole = cs?.step?.promptRole;
+    if (promptRole && !cs?.resolvedChoice && (promptRole === me.role || cs?.canProxyRoleChoice || latestState.soloMode)) {
+      textEl.textContent = '⚡ 劇情關鍵抉擇！請在下方選擇 A 或 B';
+    } else {
+      textEl.textContent = '🎬 劇情劇場鎖定演出中！請看大螢幕對話';
+    }
+    dirEl.textContent = '';
+    return;
+  }
+  if (latestState.phase === 'battle') {
+    textEl.textContent = `⚔️ 談判對戰：${latestState.activeBattle?.bossName || '請於下方出招！'}`;
+    dirEl.textContent = '';
+    return;
+  }
   if (latestState.phase === 'voting') {
     textEl.textContent = '🗳️ 全班投票進行中！請在下方選擇 A 或 B';
     dirEl.textContent = '';
     return;
   }
   if (latestState.phase === 'act_complete') {
-    textEl.textContent = `✅ 第 ${latestState.act} 幕完成！請在電腦右側點「⏭ 下一幕＋分段存檔」`;
+    textEl.textContent = `✅ 第 ${latestState.act} 幕完成！請等主持人進入下一幕`;
     dirEl.textContent = '';
     return;
   }
@@ -298,40 +302,63 @@ function renderMissionCompass(me) {
   const actDef = ACTS[latestState.act];
   const solved = new Set(latestState.solvedNodes || []);
   const unlocked = new Set(latestState.unlockedGates || []);
+  const sealedSet = new Set(latestState.sealedZones || []);
+  const isNodeSealed = (node) =>
+    (actDef.rooms || []).some(
+      (rm) => sealedSet.has(rm.id) && node.c >= rm.rect[0] && node.c <= rm.rect[2] && node.r >= rm.rect[1] && node.r <= rm.rect[3]
+    );
 
-  // 找下一個主線目標
+  // 找下一個主線目標（排除已永久封鎖區與其他職能的專屬支線）
   let targetNode = null;
   let customMsg = '';
 
   if (me.holdingItem) {
-    targetNode = actDef.nodes.find((n) => n.type === 'relay' && !solved.has(n.id));
+    targetNode = actDef.nodes.find((n) => n.type === 'relay' && !solved.has(n.id) && !isNodeSealed(n));
     if (targetNode) customMsg = `🎯 把道具交給「${targetNode.title}」`;
   }
   if (!targetNode) {
-    // 若有未開鎖的門，優先找能解鎖該門的機關（接力、寶箱、集氣光圈）
     const pick = actDef.nodes.find(
-      (n) => n.type === 'pickup' && !solved.has(n.id) && !(latestState.deliveredItems || []).includes(n.itemId)
+      (n) => n.type === 'pickup' && !solved.has(n.id) && !isNodeSealed(n) && !(latestState.deliveredItems || []).includes(n.itemId)
     );
-    const relay = actDef.nodes.find((n) => n.type === 'relay' && !solved.has(n.id));
-    const gateChest = actDef.nodes.find((n) => n.type === 'trivia_chest' && n.unlocksGate && !unlocked.has(n.unlocksGate));
-    const charge = actDef.nodes.find((n) => n.type === 'charge_circle' && !solved.has(n.id));
+    const relay = actDef.nodes.find((n) => n.type === 'relay' && !solved.has(n.id) && !isNodeSealed(n));
+    const gateChest = actDef.nodes.find(
+      (n) => n.type === 'trivia_chest' && n.unlocksGate && !unlocked.has(n.unlocksGate) && !isNodeSealed(n)
+    );
+    const branchDoor = actDef.nodes.find(
+      (n) =>
+        n.type === 'branch_door' &&
+        !solved.has(n.id) &&
+        !unlocked.has(n.unlocksGate) &&
+        (!n.sealsRoom || !sealedSet.has(n.sealsRoom.id)) &&
+        !(n.requiresSolved || []).some((req) => !solved.has(req))
+    );
+    const charge = actDef.nodes.find((n) => n.type === 'charge_circle' && !solved.has(n.id) && !isNodeSealed(n));
+    const mySide = actDef.nodes.find(
+      (n) => n.missionType === 'side' && n.role === me.role && !solved.has(n.id) && !isNodeSealed(n)
+    );
     const portal = actDef.nodes.find((n) => n.type === 'act_portal');
 
     if (pick && (!pick.requiredRole || pick.requiredRole === me.role || latestState.soloMode)) {
       targetNode = pick;
-      customMsg = `🎯 拾取「${pick.itemLabel}」`;
+      customMsg = `🎯 拾取「${pick.itemLabel || pick.title}」`;
     } else if (relay && (latestState.deliveredItems || []).length > 0) {
       targetNode = relay;
-      customMsg = `🎯 等待／協助組裝檯`;
+      customMsg = `🎯 等待／協助「${relay.title}」`;
     } else if (gateChest && (unlocked.has('gate1') || latestState.act !== 1)) {
       targetNode = gateChest;
-      customMsg = `🎯 開啟「${gateChest.title}」解鎖大門`;
+      customMsg = `🎯 開啟「${gateChest.title}」解鎖區域`;
+    } else if (branchDoor) {
+      targetNode = branchDoor;
+      customMsg = `🚪 前往分歧門戶「${branchDoor.title}」`;
     } else if (charge) {
       targetNode = charge;
-      customMsg = `⚡ 站進「${charge.title}」5秒集氣`;
+      customMsg = `⚡ 站進「${charge.title}」集氣推進`;
+    } else if (mySide) {
+      targetNode = mySide;
+      customMsg = `★ 你的職能專屬支線「${mySide.title}」`;
     } else if (portal) {
       targetNode = portal;
-      customMsg = `🗳️ 前往「${portal.title}」觸發本幕投票`;
+      customMsg = `🗳️ 前往「${portal.title}」決戰／投票`;
     }
   }
 
@@ -339,7 +366,7 @@ function renderMissionCompass(me) {
     textEl.textContent = customMsg;
     dirEl.textContent = directionArrow(targetNode.c - me.c, targetNode.r - me.r);
   } else {
-    textEl.textContent = '🧭 自由探索寶箱與隱藏彩蛋！';
+    textEl.textContent = '🧭 自由探索人物對話、支線與彩蛋！';
     dirEl.textContent = '';
   }
 }
@@ -376,6 +403,17 @@ function renderAll() {
   const me = latestState.players?.find((p) => p.uid === myUid);
   if (!me) return;
 
+  // 若主持人或單人測試切換了職務，立即同步頂部標題與角色徽章
+  if (me.role && me.role !== myRole) {
+    myRole = me.role;
+    const role = ROLES[myRole] || ROLES.hardware;
+    const nick = me.nickname || localStorage.getItem('jobs_rpg_last_nick') || '探險者';
+    document.getElementById('hdrTitle').textContent = `${nick}（${role.name}）`;
+    document.getElementById('hdrSub').textContent = `房間 ${latestState?.code || 'JOBS01'} · ${role.archetype}`;
+    document.getElementById('hdrBadge').textContent = role.shortTag;
+    document.getElementById('hdrBadge').style.background = role.color;
+  }
+
   if (me.status === 'frozen') {
     showToast('🧊 你目前被主持人冷凍 30 秒，請稍候再操作。', 'error');
   } else if (me.status === 'sleeping') {
@@ -392,22 +430,33 @@ function renderAll() {
     heldBadge.innerHTML = `<img class="ui-icon-sm" src="/assets/icons/ui_backpack.png" alt="" /> 空手`;
   }
 
+  const exploreActive = latestState.phase === 'playing' || latestState.phase === 'lobby';
+  const fogCardEl = document.getElementById('fogCard');
+  const ctrlEl = document.getElementById('exploreControls');
+  const actCardEl = document.getElementById('actionCard');
+  if (fogCardEl) fogCardEl.style.display = exploreActive ? 'flex' : 'none';
+  if (ctrlEl) ctrlEl.style.display = exploreActive ? 'grid' : 'none';
+  if (actCardEl) actCardEl.style.display = latestState.phase === 'playing' || latestState.phase === 'lobby' ? 'flex' : 'none';
+
   renderMissionCompass(me);
+  renderCutscenePanel(me);
+  renderBattlePanel(me);
   renderSoloRoleBar(me);
-  renderFogGrid(me);
+  if (exploreActive) renderFogGrid(me);
   renderVotePanel();
   renderInventory(me);
   renderChatPanel();
   renderAchievements(me);
 }
 
-// 渲染 5×5 戰爭迷霧局部視野（玩家居中）
+// 渲染 5×5 戰爭迷霧局部視野（玩家居中＋只顯示本職能可見支線）
 function renderFogGrid(me) {
   const actDef = ACTS[latestState.act];
   document.getElementById('actMiniLabel').textContent = `${actDef.code}｜5×5 局部視野 (${me.c},${me.r})`;
 
   const unlocked = new Set(latestState.unlockedGates || []);
   const solved = new Set(latestState.solvedNodes || []);
+  const sealedSet = new Set(latestState.sealedZones || []);
   const walkable = new Set(actDef.walkableDef.base);
   const lockedGateCells = new Set();
 
@@ -418,6 +467,11 @@ function renderFogGrid(me) {
       for (const k of cells) lockedGateCells.add(k);
     }
   }
+
+  const isCellInSealedRoom = (c, r) =>
+    (actDef.rooms || []).some(
+      (rm) => sealedSet.has(rm.id) && c >= rm.rect[0] && c <= rm.rect[2] && r >= rm.rect[1] && r <= rm.rect[3]
+    );
 
   const fogGrid = document.getElementById('fogGrid');
   fogGrid.innerHTML = '';
@@ -441,8 +495,9 @@ function renderFogGrid(me) {
         continue;
       }
 
-      const isLocked = lockedGateCells.has(key);
-      const isWalk = walkable.has(key);
+      const isSealed = isCellInSealedRoom(c, r);
+      const isLocked = lockedGateCells.has(key) || isSealed;
+      const isWalk = walkable.has(key) && !isSealed;
 
       if (isLocked) {
         cell.classList.add('locked-gate');
@@ -451,9 +506,15 @@ function renderFogGrid(me) {
         cell.classList.add('wall');
       }
 
-      // 節點圖示（使用 Nanobanana3 去背插畫與動態 Q 版 NPC）
-      const node = actDef.nodes.find((n) => n.c === c && n.r === r);
-      if (node) {
+      // 節點圖示（僅顯示主線節點與【屬於自己職能】的支線節點！）
+      const rawNode = actDef.nodes.find((n) => n.c === c && n.r === r);
+      const canSeeNode =
+        rawNode &&
+        !isSealed &&
+        !(rawNode.missionType === 'side' && rawNode.role && rawNode.role !== me.role);
+      const node = canSeeNode ? rawNode : null;
+
+      if (node && !isSealed) {
         const isDone = solved.has(node.id);
         const isNpc = node.type === 'npc';
         const npcChibi = isNpc ? (CHARACTERS[node.speakerId || '']?.chibiUrl || node.iconUrl) : node.iconUrl;
@@ -466,7 +527,8 @@ function renderFogGrid(me) {
           cell.textContent = isDone && node.type !== 'act_portal' ? '✓' : node.icon;
         }
         if (Math.abs(dc) <= 1 && Math.abs(dr) <= 1 && !nearbyNodeDesc) {
-          nearbyNodeDesc = `${isNpc ? '💬 ' : ''}${node.title}：${node.hint || ''}`;
+          const prefix = node.missionType === 'side' ? '★[專屬支線] ' : isNpc ? '💬 ' : '';
+          nearbyNodeDesc = `${prefix}${node.title}：${node.hint || ''}`;
         }
       }
 
@@ -499,7 +561,170 @@ function renderFogGrid(me) {
   }
 
   document.getElementById('nearbyHint').textContent =
-    nearbyNodeDesc || '提示：只能看見周圍 2 格；全班位置與機關請抬頭看大螢幕！';
+    nearbyNodeDesc || '提示：只能看見周圍 2 格與本職能支線；地圖全貌請抬頭看大螢幕！';
+}
+
+function renderCutscenePanel(me) {
+  const panel = document.getElementById('cutscenePanel');
+  if (!panel) return;
+  const cs = latestState?.activeCutscene;
+  if (latestState?.phase !== 'cutscene' || !cs || !cs.step) {
+    panel.style.display = 'none';
+    panel.dataset.csKey = '';
+    return;
+  }
+  panel.style.display = 'flex';
+  const step = cs.step;
+  const secLeft = Math.max(0, Math.ceil(((cs.autoAdvanceAt || Date.now()) - Date.now()) / 1000));
+  const key = `${cs.id}:${cs.stepIdx}:${cs.resolvedChoice?.id || ''}:${me.role}:${cs.canProxyRoleChoice}`;
+  if (panel.dataset.csKey === key) {
+    const tEl = panel.querySelector('.cs-rem-sec');
+    if (tEl) tEl.textContent = step.promptRole && !cs.resolvedChoice ? '等待決策' : `${secLeft}s`;
+    return;
+  }
+  panel.dataset.csKey = key;
+
+  const speaker = CHARACTERS[step.speaker] || { name: '劇情旁白', portraitUrl: '' };
+  const promptRole = step.promptRole;
+  const isPrompt = Boolean(promptRole && Array.isArray(step.choices) && step.choices.length > 0);
+  const canChoose = isPrompt && (promptRole === me.role || cs.canProxyRoleChoice || latestState.soloMode);
+
+  let actionHtml = '';
+  if (isPrompt && !cs.resolvedChoice) {
+    if (canChoose) {
+      const pRoleName = ROLES[promptRole]?.name || promptRole;
+      const proxyNote = promptRole !== me.role ? '（目前無人擔當此職位，由你代表團隊決策）' : '';
+      actionHtml = `
+        <div style="font-size:0.8rem; color:#F4C84C; font-weight:800;">⚡ 請代表【${escapeHtml(pRoleName)}】做出決定：${proxyNote}</div>
+        <div class="cs-choices-box" style="display:flex; flex-direction:column; gap:8px;"></div>
+      `;
+    } else {
+      const pRoleName = ROLES[promptRole]?.name || promptRole;
+      actionHtml = `<div class="toast-bar warn" style="color:#202326;">🔒 本段歷史分岐由【${escapeHtml(pRoleName)}】職能同學在手機上抉擇…</div>`;
+    }
+  } else if (cs.resolvedChoice) {
+    actionHtml = `<div class="toast-bar good" style="color:#202326;">✅ 已定案：${escapeHtml(cs.resolvedChoice.label || cs.resolvedChoice.replyText || '')}</div>`;
+  } else {
+    actionHtml = `<div style="font-size:0.78rem; color:#A9B5C9;">🔒 劇情對話自動推演中，全班暫時鎖定移動，請看大螢幕！</div>`;
+  }
+
+  panel.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <span class="room-pill" style="background:var(--gold); color:#202326;">${escapeHtml(cs.badge || '🎬 劇情演出')} (${cs.stepIdx + 1}/${cs.totalSteps})</span>
+      <span class="mono cs-rem-sec" style="font-size:0.78rem; font-weight:800;">${isPrompt && !cs.resolvedChoice ? '等待決策' : `${secLeft}s`}</span>
+    </div>
+    <div style="display:flex; align-items:center; gap:10px;">
+      ${speaker.portraitUrl ? `<img src="${escapeHtml(speaker.portraitUrl)}" alt="" style="width:52px;height:52px;border-radius:12px;border:2px solid var(--gold);object-fit:cover;background:#fff;flex-shrink:0;" />` : ''}
+      <div>
+        <strong style="font-size:0.92rem; color:var(--gold);">${escapeHtml(speaker.name)}</strong>
+        <div style="font-size:0.84rem; line-height:1.45; margin-top:2px;">${escapeHtml(step.text)}</div>
+      </div>
+    </div>
+    ${actionHtml}
+  `;
+
+  if (isPrompt && !cs.resolvedChoice && canChoose) {
+    const box = panel.querySelector('.cs-choices-box');
+    for (const ch of step.choices) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cutscene-choice-btn';
+      btn.textContent = ch.label;
+      btn.addEventListener('click', () => {
+        client?.send({ type: 'cutscene_choice', choiceId: ch.id });
+      });
+      box.appendChild(btn);
+    }
+  }
+}
+
+function renderBattlePanel(me) {
+  const panel = document.getElementById('battlePanel');
+  if (!panel) return;
+  const b = latestState?.activeBattle;
+  if (latestState?.phase !== 'battle' || !b) {
+    panel.style.display = 'none';
+    panel.dataset.bKey = '';
+    return;
+  }
+  panel.style.display = 'flex';
+  const secLeft = Math.max(0, Math.ceil(((b.turnEndsAt || Date.now()) - Date.now()) / 1000));
+  const iSubmitted = (b.submittedUids || []).includes(myUid);
+  const usedList = me.battleUsedItems || [];
+  const mergedItems = Array.from(new Set([
+    ...(me.holdingItem ? [me.holdingItem] : []),
+    ...(me.inventory || ['turtleneck', 'idea_note']),
+    ...(latestState.teamInventory || []),
+  ])).filter((id) => ITEMS[id]?.battleEffect);
+
+  const bKey = `${b.id}:${b.round}:${b.hp}:${b.shield}:${b.phaseIdx}:${iSubmitted}:${usedList.join(',')}:${mergedItems.join(',')}:${me.role}`;
+  if (panel.dataset.bKey === bKey) {
+    const tEl = panel.querySelector('.battle-rem-sec');
+    if (tEl) tEl.textContent = `${secLeft}s`;
+    return;
+  }
+  panel.dataset.bKey = bKey;
+
+  const hpPct = Math.max(0, Math.min(100, (Number(b.hp || 0) / Math.max(1, b.maxHp || 1)) * 100));
+  const role = ROLES[me.role] || ROLES.hardware;
+  const skills = role.battleSkills || [];
+
+  panel.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+      <strong style="color:var(--gold); font-size:0.94rem;">⚔️ ${escapeHtml(b.bossName)}（R${b.round}）</strong>
+      <span class="mono battle-rem-sec" style="font-size:0.8rem; font-weight:800; color:#FF9B8E;">${secLeft}s</span>
+    </div>
+    <div class="battle-hp-track"><div class="battle-hp-fill" style="width:${hpPct}%"></div></div>
+    <div style="display:flex; justify-content:space-between; font-size:0.75rem; color:#C4CDDC;">
+      <span>HP ${b.hp}/${b.maxHp} · 護盾 ${b.shield}/${b.maxShield}</span>
+      <span style="color:#F4C84C;">弱點：${escapeHtml(ROLES[b.weakRole]?.name || '')}</span>
+    </div>
+    <div style="font-size:0.76rem; background:rgba(244,200,76,0.14); border:1px solid var(--gold); padding:6px 9px; border-radius:9px;">
+      ⚠️ 下回反擊預告：${escapeHtml(b.nextIntent?.name || '高壓質問')}${b.nextIntent?.text || b.nextIntent?.preview ? ` — ${escapeHtml(b.nextIntent.text || b.nextIntent.preview)}` : '（將對團隊指標施加壓力）'}
+    </div>
+    ${iSubmitted ? '<div class="toast-bar good" style="color:#202326;">✅ 你本回合已出招！等待其他同學或倒數結束即結算。</div>' : ''}
+    <div>
+      <div style="font-size:0.76rem; font-weight:800; color:var(--gold); margin-bottom:5px;">💼 ${escapeHtml(role.name)}專屬談判技能：</div>
+      <div class="battle-skill-grid" id="battleSkillBox"></div>
+    </div>
+    <div>
+      <div style="font-size:0.76rem; font-weight:800; color:#9BD0FF; margin-bottom:5px;">🎒 戰術使用背包道具（每件道具本戰可用 1 次）：</div>
+      <div class="battle-item-row" id="battleItemBox"></div>
+    </div>
+  `;
+
+  const skillBox = panel.querySelector('#battleSkillBox');
+  for (const sk of skills) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'battle-skill-btn';
+    btn.disabled = iSubmitted;
+    btn.innerHTML = `<strong style="font-size:0.86rem;">⚡ ${escapeHtml(sk.name)}</strong><span style="font-size:0.74rem; color:#D8DFEB;">${escapeHtml(sk.desc)}</span>`;
+    btn.addEventListener('click', () => {
+      client?.send({ type: 'battle_action', actionKind: 'skill', actionId: sk.id });
+    });
+    skillBox.appendChild(btn);
+  }
+
+  const itemBox = panel.querySelector('#battleItemBox');
+  if (mergedItems.length === 0) {
+    itemBox.innerHTML = '<span style="font-size:0.74rem; color:#8A94A6;">背包尚無可用戰術道具</span>';
+  } else {
+    for (const id of mergedItems) {
+      const it = ITEMS[id];
+      const alreadyUsed = usedList.includes(id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'battle-item-btn';
+      btn.disabled = alreadyUsed;
+      btn.title = it.battleEffect?.label || it.lore;
+      btn.innerHTML = `<img src="${escapeHtml(it.iconUrl)}" style="width:18px;height:18px;object-fit:contain;" alt="" /><span>${escapeHtml(it.name)}${alreadyUsed ? ' (已用)' : ''}</span>`;
+      btn.addEventListener('click', () => {
+        client?.send({ type: 'player_use_item', itemId: id });
+      });
+      itemBox.appendChild(btn);
+    }
+  }
 }
 
 function renderVotePanel() {
@@ -626,6 +851,10 @@ document.getElementById('btnStoryClose').addEventListener('click', () => {
 
 function sendMove(dc, dr) {
   if (!client) return;
+  if (latestState && latestState.phase !== 'playing') {
+    showToast(latestState.phase === 'cutscene' ? '劇情過場鎖定中，請看大螢幕對話！' : '目前非探索階段，暫停地圖移動！', 'warn');
+    return;
+  }
   if (dc === 0 && dr === 0) {
     renderAll();
     return;
@@ -642,8 +871,27 @@ document.querySelectorAll('.dpad-btn').forEach((btn) => {
 });
 
 document.getElementById('btnInteract').addEventListener('click', () => {
+  if (latestState && latestState.phase !== 'playing') return;
   client?.send({ type: 'player_interact' });
 });
+
+function initActionGrid() {
+  const grid = document.getElementById('actionGrid');
+  if (!grid || grid.childElementCount > 0) return;
+  for (const act of PLAYER_ACTIONS || []) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'action-pose-btn';
+    btn.style.borderColor = act.color;
+    btn.innerHTML = `<span>${escapeHtml(act.icon)}</span><span>${escapeHtml(act.label)}</span>`;
+    btn.addEventListener('click', () => {
+      client?.send({ type: 'player_action', actionId: act.id });
+      showToast(`🎭 已在大螢幕做出動作：【${act.icon} ${act.label}】！`, 'good');
+    });
+    grid.appendChild(btn);
+  }
+}
+initActionGrid();
 
 function escapeHtml(s) {
   return String(s || '').replace(/[&<>"']/g, (m) => ({
@@ -689,6 +937,7 @@ function renderInventory(me) {
     selectedItemId = mergedIds[0] || 'turtleneck';
   }
 
+  const usedInBattle = new Set(me.battleUsedItems || []);
   grid.innerHTML = '';
   for (const id of mergedIds) {
     const item = ITEMS[id];
@@ -712,8 +961,17 @@ function renderInventory(me) {
     if (imgEl && active.iconUrl) imgEl.src = active.iconUrl;
     titleEl.textContent = active.name;
     kindEl.textContent = me.holdingItem === active.id ? '任務手持中' : active.kind;
-    loreEl.textContent = active.lore;
-    useBtn.disabled = false;
+    loreEl.textContent = active.battleEffect
+      ? `${active.lore} ⚔️ 戰術效能：${active.battleEffect.label}`
+      : active.lore;
+    const inBattle = latestState?.phase === 'battle';
+    const spent = inBattle && usedInBattle.has(active.id);
+    useBtn.disabled = spent;
+    useBtn.textContent = spent
+      ? '⏳ 本場談判已施放過此道具'
+      : inBattle && active.battleEffect
+      ? '⚔️ 於談判戰場立刻施放！'
+      : '✨ 在大螢幕使用／展示道具';
   }
 }
 
@@ -784,6 +1042,7 @@ document.getElementById('inMobileChat')?.addEventListener('keydown', (e) => {
 window.addEventListener('keydown', (e) => {
   if (!myUid) return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if (latestState && latestState.phase !== 'playing') return;
   if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); sendMove(0, -1); }
   else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { e.preventDefault(); sendMove(0, 1); }
   else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); sendMove(-1, 0); }
@@ -791,9 +1050,12 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); client?.send({ type: 'player_interact' }); }
 });
 
-// 投票倒數畫面每秒刷新
+// 投票、劇情與對戰倒數每秒刷新
 setInterval(() => {
+  const me = latestState?.players?.find((p) => p.uid === myUid);
   if (latestState?.phase === 'voting') renderVotePanel();
+  if (latestState?.phase === 'cutscene' && me) renderCutscenePanel(me);
+  if (latestState?.phase === 'battle' && me) renderBattlePanel(me);
 }, 1000);
 
 // 個人成就雲端保存（延遲登入：點擊保存時觸發 Google 登入，並僅在登入後讀取個人成就文件）

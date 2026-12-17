@@ -301,7 +301,53 @@ export class StageRenderer {
     }
   }
 
+  preloadSpriteFrames() {
+    if (this._preloadedFrames) return;
+    this._preloadedFrames = true;
+    if (!this.frameCache) this.frameCache = new Map();
+    const urls = new Set([
+      '/assets/scenes/scene_act1_boardroom.jpg',
+      '/assets/scenes/scene_act2_negotiation.jpg',
+      '/assets/scenes/scene_act3_keynote.jpg',
+      '/assets/act1_garage_map.jpg',
+      '/assets/act2_exile_map.jpg',
+      '/assets/act3_keynote_map.jpg',
+    ]);
+    for (const c of Object.values(CHARACTERS || {})) {
+      if (c?.portraitUrl) urls.add(c.portraitUrl);
+      if (c?.chibiUrl) urls.add(c.chibiUrl);
+      if (Array.isArray(c?.spriteFrames)) {
+        for (const f of c.spriteFrames) urls.add(f);
+      }
+    }
+    for (const u of urls) this.getFrameImg(u);
+  }
+
+  getFrameImg(url) {
+    if (!url) return null;
+    if (!this.frameCache) this.frameCache = new Map();
+    let img = this.frameCache.get(url);
+    if (!img) {
+      img = new Image();
+      img.src = url;
+      this.frameCache.set(url, img);
+    }
+    return img.complete && img.naturalWidth > 0 ? img : null;
+  }
+
+  getAnimatedCharImg(charId, now, phaseOffset = 0) {
+    const ch = CHARACTERS[charId];
+    if (!ch) return null;
+    if (Array.isArray(ch.spriteFrames) && ch.spriteFrames.length > 0) {
+      const idx = Math.floor((now / 260 + phaseOffset) % ch.spriteFrames.length);
+      const frame = this.getFrameImg(ch.spriteFrames[idx]);
+      if (frame) return frame;
+    }
+    return this.getFrameImg(ch.portraitUrl);
+  }
+
   start() {
+    this.preloadSpriteFrames();
     if (this.rafId) return;
     const tick = () => {
       this.draw();
@@ -346,6 +392,16 @@ export class StageRenderer {
 
     if (this.state.phase === 'ended' && this.state.ending) {
       this.drawEndingDebrief(ctx, W, H, now);
+      return;
+    }
+
+    if (this.state.phase === 'cutscene' && this.state.activeCutscene) {
+      this.drawCutsceneTheater(ctx, W, H, now);
+      return;
+    }
+
+    if (this.state.phase === 'battle' && this.state.activeBattle) {
+      this.drawBattleArena(ctx, W, H, now);
       return;
     }
 
@@ -601,77 +657,123 @@ export class StageRenderer {
     ctx.font = '700 13px "Noto Sans TC", sans-serif';
     ctx.fillText(`線上活躍 ${activeCount}/${(this.state.players || []).length}`, W - 20, 22);
 
-    // 2. 地圖底圖 (x=0..1280, y=56..668) -> 對齊 GRID (OX=40, OY=60, CELL=50)
+    // 2. 地圖底圖＋ 32×16 建築藍圖房間、走廊、門鎖與不可逆封鎖捲門
+    const pxGridW = GRID.COLS * GRID.CELL;
+    const pxGridH = GRID.ROWS * GRID.CELL;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 54, W, H - 100);
+    ctx.clip();
     if (bgImg?.complete && bgImg.naturalWidth > 0) {
-      ctx.drawImage(bgImg, 0, 0, W, H, 0, 56, W, H - 96);
+      ctx.globalAlpha = 0.22;
+      ctx.drawImage(bgImg, 0, 54, W, H - 100);
+      ctx.globalAlpha = 1;
     }
 
-    // 若直接用全圖 1280x720 在 (OX=40, OY=60) 下我們其實把 bgImg 繪製於 0..1280, 0..720 再用上下條覆蓋最精準！
-    // 修正：直接覆蓋於全幅 (0, 0, W, H) 再畫頂底 HUD 條，座標與網格 100% 吻合！
-    if (bgImg?.complete && bgImg.naturalWidth > 0) {
-      ctx.drawImage(bgImg, 0, 0, W, H);
+    // 畫出可通行走廊底色
+    const unlocked = new Set(this.state.unlockedGates || []);
+    const sealedSet = new Set(this.state.sealedZones || []);
+    const walkSet = new Set(actDef.walkableDef?.base || []);
+    for (const [gid, cells] of Object.entries(actDef.walkableDef?.gates || {})) {
+      if (unlocked.has(gid)) {
+        for (const k of cells) walkSet.add(k);
+      }
     }
-    // 重繪頂部 HUD 覆蓋上方留白區
-    ctx.fillStyle = '#202326';
-    ctx.fillRect(0, 0, W, 54);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#F4C84C';
-    ctx.font = '800 13px "JetBrains Mono", monospace';
-    ctx.fillText(`${actDef.code} · ${actDef.years}`, 20, 21);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 18px "Noto Sans TC", sans-serif';
-    ctx.fillText(actDef.title, 20, 44);
+    ctx.fillStyle = '#EAE2D3';
+    for (const key of walkSet) {
+      const [c, r] = key.split(',').map(Number);
+      const x = GRID.OX + c * GRID.CELL;
+      const y = GRID.OY + r * GRID.CELL;
+      ctx.fillRect(x, y, GRID.CELL, GRID.CELL);
+    }
 
-    ctx.textAlign = 'center';
-    ctx.fillStyle = lockSec > 0 ? '#F47742' : '#82A391';
-    roundRect(ctx, 438, 10, 204, 34, 17);
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 14px "Noto Sans TC", sans-serif';
-    ctx.fillText(lockSec > 0 ? `⏳ 階段時間鎖 ${lockSec}s` : '🔓 階段門鎖已解開', 540, 32);
-
-    for (const b of bars) {
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#F6F1E7';
-      ctx.font = '700 12px "Noto Sans TC", sans-serif';
-      ctx.fillText(`${b.label} ${b.val}`, b.x, 21);
-      ctx.fillStyle = '#3B4046';
-      roundRect(ctx, b.x, 28, 152, 12, 6);
+    // 畫出各房間地板色塊與建築實線牆框
+    for (const rm of actDef.rooms || []) {
+      const [c1, r1, c2, r2] = rm.rect;
+      const rx = GRID.OX + c1 * GRID.CELL;
+      const ry = GRID.OY + r1 * GRID.CELL;
+      const rw = (c2 - c1 + 1) * GRID.CELL;
+      const rh = (r2 - r1 + 1) * GRID.CELL;
+      ctx.fillStyle = rm.tone || '#F2EBDD';
+      roundRect(ctx, rx, ry, rw, rh, 6);
       ctx.fill();
-      ctx.fillStyle = b.color;
-      roundRect(ctx, b.x, 28, Math.max(8, (152 * b.val) / 100), 12, 6);
-      ctx.fill();
+      ctx.strokeStyle = 'rgba(32, 35, 38, 0.72)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
     }
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#F4C84C';
-    ctx.font = '700 13px "Noto Sans TC", sans-serif';
-    ctx.fillText(`線上活躍 ${activeCount}/${(this.state.players || []).length}`, W - 18, 33);
 
-    // 3. 展區標籤（對應地圖三大區域）
-    for (const z of actDef.zones) {
+    // 格線細節
+    ctx.strokeStyle = 'rgba(32, 35, 38, 0.08)';
+    ctx.lineWidth = 1;
+    for (const key of walkSet) {
+      const [c, r] = key.split(',').map(Number);
+      ctx.strokeRect(GRID.OX + c * GRID.CELL, GRID.OY + r * GRID.CELL, GRID.CELL, GRID.CELL);
+    }
+
+    // 不可逆封鎖房間（鋼鐵斜紋捲門＋🔒 提示）
+    for (const rm of actDef.rooms || []) {
+      if (!sealedSet.has(rm.id)) continue;
+      const [c1, r1, c2, r2] = rm.rect;
+      const rx = GRID.OX + c1 * GRID.CELL;
+      const ry = GRID.OY + r1 * GRID.CELL;
+      const rw = (c2 - c1 + 1) * GRID.CELL;
+      const rh = (r2 - r1 + 1) * GRID.CELL;
+      ctx.save();
+      roundRect(ctx, rx, ry, rw, rh, 6);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(20, 23, 28, 0.78)';
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = 'rgba(217, 84, 70, 0.36)';
+      ctx.lineWidth = 8;
+      for (let d = -rh; d < rw + rh; d += 22) {
+        ctx.beginPath();
+        ctx.moveTo(rx + d, ry);
+        ctx.lineTo(rx + d - rh, ry + rh);
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.strokeStyle = '#D95446';
+      ctx.lineWidth = 3;
+      roundRect(ctx, rx, ry, rw, rh, 6);
+      ctx.stroke();
+
+      const badgeW = Math.min(rw - 12, 196);
+      ctx.fillStyle = 'rgba(217, 84, 70, 0.94)';
+      roundRect(ctx, rx + rw / 2 - badgeW / 2, ry + rh / 2 - 15, badgeW, 30, 15);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '800 12px "Noto Sans TC", sans-serif';
+      ctx.fillText('🔒 已永久封鎖・禁止進入', rx + rw / 2, ry + rh / 2 + 0.5);
+    }
+    ctx.restore();
+
+    // 3. 展區標籤（對應地圖區域上方）
+    for (const z of actDef.zones || []) {
       const zx = GRID.OX + z.c * GRID.CELL;
       const zy = GRID.OY + z.r * GRID.CELL;
-      ctx.font = '800 13px "Noto Sans TC", sans-serif';
-      const tw = ctx.measureText(z.label).width + 20;
-      ctx.fillStyle = 'rgba(32, 35, 38, 0.86)';
+      ctx.font = '800 12.5px "Noto Sans TC", sans-serif';
+      const tw = ctx.measureText(z.label).width + 18;
+      ctx.fillStyle = 'rgba(32, 35, 38, 0.9)';
       roundRect(ctx, zx - tw / 2, zy - 12, tw, 24, 12);
       ctx.fill();
       ctx.fillStyle = '#F6F1E7';
       ctx.textAlign = 'center';
-      ctx.fillText(z.label, zx, zy + 4.5);
+      ctx.textBaseline = 'middle';
+      ctx.fillText(z.label, zx, zy + 0.5);
     }
 
     // 4. 鎖定門鎖障礙指示（搭配專屬繪本鎖頭圖示）
-    const unlocked = new Set(this.state.unlockedGates || []);
     const lockIc = this.getIcon(UI_ICONS.lock);
-    for (const [gid, cells] of Object.entries(actDef.walkableDef.gates)) {
+    for (const [gid, cells] of Object.entries(actDef.walkableDef?.gates || {})) {
       if (unlocked.has(gid)) continue;
       const cellArr = Array.from(cells);
       cellArr.forEach((key, idx) => {
         const [c, r] = key.split(',').map(Number);
         const x = GRID.OX + c * GRID.CELL;
         const y = GRID.OY + r * GRID.CELL;
-        ctx.fillStyle = 'rgba(217, 84, 70, 0.24)';
+        ctx.fillStyle = 'rgba(217, 84, 70, 0.28)';
         ctx.fillRect(x + 2, y + 2, GRID.CELL - 4, GRID.CELL - 4);
         ctx.strokeStyle = '#D95446';
         ctx.lineWidth = 2;
@@ -679,7 +781,7 @@ export class StageRenderer {
         ctx.strokeRect(x + 3, y + 3, GRID.CELL - 6, GRID.CELL - 6);
         ctx.setLineDash([]);
         if (lockIc && idx === Math.floor(cellArr.length / 2)) {
-          ctx.drawImage(lockIc, x + 9, y + 9, 32, 32);
+          ctx.drawImage(lockIc, x + 5, y + 5, GRID.CELL - 10, GRID.CELL - 10);
         }
       });
     }
@@ -740,65 +842,72 @@ export class StageRenderer {
         ctx.fillText(badgeText, x, y + rad + 4);
       } else if (node.type === 'npc') {
         const ch = CHARACTERS[node.speakerId || ''] || null;
-        const npcIc = this.getIcon(ch?.chibiUrl || node.iconUrl);
-        const breath = Math.sin(now / 360 + node.c * 1.7) * 1.4;
-        const hop = !isSolved ? Math.abs(Math.sin(now / 420 + node.c)) * 3.5 : 0;
+        const npcIc = this.getAnimatedCharImg(node.speakerId || '', now, node.c * 0.9) || this.getIcon(ch?.chibiUrl || node.iconUrl);
+        const breath = Math.sin(now / 300 + node.c * 1.7) * 1.5;
+        const scaleY = 1 + Math.sin(now / 420 + node.c) * 0.035;
+        const hop = !isSolved ? Math.abs(Math.sin(now / 380 + node.c)) * 3.8 : 0;
 
         ctx.save();
         ctx.translate(x, y);
 
         // 地面角色光環與柔和腳底陰影
-        ctx.fillStyle = isSolved ? 'rgba(130, 163, 145, 0.24)' : 'rgba(244, 200, 76, 0.28)';
+        ctx.fillStyle = isSolved ? 'rgba(130, 163, 145, 0.24)' : 'rgba(244, 200, 76, 0.30)';
         ctx.beginPath();
-        ctx.ellipse(0, 16, 18, 8, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, 14, 16, 7, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = ch?.color || '#F4C84C';
         ctx.lineWidth = 2;
         ctx.stroke();
 
-        // 繪製全身 Q 版角色立繪（支援輕微呼吸起伏）
+        // 繪製多幀動畫 NPC 立繪（支援呼吸與待機彈跳）
         if (npcIc) {
-          ctx.drawImage(npcIc, -22, -29 - hop + breath * 0.4, 44, 44);
+          const targetH = 44;
+          const dw = Math.min(48, (npcIc.width / Math.max(1, npcIc.height)) * targetH);
+          ctx.save();
+          ctx.translate(0, -hop + breath * 0.35);
+          ctx.scale(1, scaleY);
+          ctx.drawImage(npcIc, -dw / 2, -targetH + 14, dw, targetH);
+          ctx.restore();
         } else {
           ctx.fillStyle = '#FFFFFF';
           ctx.beginPath();
-          ctx.arc(0, -4, 18, 0, Math.PI * 2);
+          ctx.arc(0, -4, 15, 0, Math.PI * 2);
           ctx.fill();
-          ctx.font = '20px sans-serif';
+          ctx.font = '18px sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(node.icon || '💬', 0, -4);
         }
 
         // 頭頂任務驚嘆號或已對話勾選氣泡
-        const qbY = -34 - hop - Math.sin(now / 260 + node.c) * 2.5;
+        const qbY = -33 - hop - Math.sin(now / 260 + node.c) * 2.2;
         ctx.fillStyle = isSolved ? '#2E7D5B' : '#F47742';
         ctx.beginPath();
-        ctx.arc(14, qbY, 9.5, 0, Math.PI * 2);
+        ctx.arc(13, qbY, 8.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.8;
         ctx.stroke();
         ctx.fillStyle = '#FFFFFF';
-        ctx.font = '900 11px "Noto Sans TC", sans-serif';
+        ctx.font = '900 10.5px "Noto Sans TC", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(isSolved ? '✓' : '!', 14, qbY + 0.5);
+        ctx.fillText(isSolved ? '✓' : '!', 13, qbY + 0.5);
 
         // 腳下精簡角色銘牌
         const shortName = ch?.name?.replace(/（.*）/, '') || node.title.slice(0, 6);
-        ctx.font = '800 10px "PingFang TC", "Microsoft JhengHei", sans-serif';
-        const nw = ctx.measureText(shortName).width + 10;
-        ctx.fillStyle = 'rgba(32, 35, 38, 0.88)';
-        roundRect(ctx, -nw / 2, 18, nw, 15, 6);
+        ctx.font = '800 9.5px "PingFang TC", "Microsoft JhengHei", sans-serif';
+        const nw = ctx.measureText(shortName).width + 9;
+        ctx.fillStyle = 'rgba(32, 35, 38, 0.90)';
+        roundRect(ctx, -nw / 2, 15, nw, 14, 5);
         ctx.fill();
         ctx.fillStyle = '#F4C84C';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(shortName, 0, 25.5);
+        ctx.fillText(shortName, 0, 22);
         ctx.restore();
       } else {
-        // 一般圖示節點（Nanobanana3 專屬去背插畫徽章）
+        // 一般圖示節點（Nanobanana3 專屬去背插畫徽章 + 支線與分支扉門辨識）
         const pulse = isSolved ? 1 : 1 + 0.08 * Math.sin(now / 280 + node.c);
         ctx.save();
         ctx.translate(x, y);
@@ -810,25 +919,42 @@ export class StageRenderer {
         else if (node.type === 'trivia_chest') ringColor = '#F4C84C';
         else if (node.type === 'easter_egg') ringColor = '#D95446';
         else if (node.type === 'role_clue') ringColor = ROLES[node.role]?.color || '#82A391';
+        else if (node.type === 'branch_door') ringColor = '#8B5CF6';
         else if (node.type === 'act_portal') ringColor = '#438CC8';
 
         ctx.globalAlpha = isSolved ? 0.54 : 1;
+        if (node.type === 'role_clue') {
+          ctx.setLineDash([4, 3]);
+        }
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
-        ctx.arc(0, 0, 20, 0, Math.PI * 2);
+        ctx.arc(0, 0, 15.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = ringColor;
-        ctx.lineWidth = 3.5;
+        ctx.lineWidth = node.type === 'branch_door' ? 3.5 : 3;
         ctx.stroke();
+        ctx.setLineDash([]);
 
         const nodeIc = this.getIcon(node.iconUrl);
         if (nodeIc) {
-          ctx.drawImage(nodeIc, -14, -14, 28, 28);
+          ctx.drawImage(nodeIc, -11, -11, 22, 22);
         } else {
-          ctx.font = '18px sans-serif';
+          ctx.font = '15px sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(node.icon, 0, 1);
+        }
+
+        if (node.type === 'role_clue' && !isSolved) {
+          ctx.fillStyle = ROLES[node.role]?.color || '#82A391';
+          ctx.beginPath();
+          ctx.arc(-11, -11, 6.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '900 8px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('★', -11, -10.5);
         }
 
         if (isSolved && node.type !== 'act_portal') {
@@ -915,40 +1041,66 @@ export class StageRenderer {
     // 靜止與睡眠先畫，正在移動或持道具者優先畫在最上層
     drawItems.sort((a, b) => Number(a.recentlyActive) - Number(b.recentlyActive));
 
-    // Pass A：繪製全身 Q 版角色立繪（走路彈跳、左右轉向、角色光環、持有道具與睡眠特效）
+    // Pass A：繪製全身 Q 版角色立繪（走路彈跳、左右轉向、手機選擇動作演出、持有道具與睡眠特效）
     for (const item of drawItems) {
       const { p, vp, recentlyActive, isSleeping, isFrozen, idx } = item;
       const role = ROLES[p.role] || ROLES.hardware;
       const chibiIc = this.getIcon(role.chibiUrl || role.iconUrl);
       const roleIc = this.getIcon(role.iconUrl);
+      const activePose = !isSleeping && p.activePose && now - (p.activePose.at || 0) < 3800 ? p.activePose : null;
 
       const walkPhase = now / 78 + idx * 1.3;
-      const hopY = vp.isMoving && !isSleeping
-        ? -Math.abs(Math.sin(walkPhase)) * 6.5
+      let hopY = vp.isMoving && !isSleeping
+        ? -Math.abs(Math.sin(walkPhase)) * 6
         : !isSleeping
         ? Math.sin(now / 480 + idx) * 1.1
         : 3;
-      const wobble = vp.isMoving && !isSleeping ? Math.sin(walkPhase) * 0.08 : 0;
+      let wobble = vp.isMoving && !isSleeping ? Math.sin(walkPhase) * 0.08 : 0;
+      let poseOffX = 0;
+      let poseScale = 1;
+
+      if (activePose) {
+        if (activePose.id === 'pose_speech') {
+          hopY = -Math.abs(Math.sin(now / 95)) * 12;
+          poseScale = 1.16;
+          wobble = Math.sin(now / 110) * 0.1;
+        } else if (activePose.id === 'pose_idea') {
+          hopY = -Math.abs(Math.sin(now / 120)) * 9;
+          poseScale = 1.14;
+        } else if (activePose.id === 'pose_rdf') {
+          poseOffX = Math.sin(now * 0.06) * 2.4;
+          poseScale = 1.18 + Math.sin(now / 90) * 0.05;
+        } else if (activePose.id === 'pose_clap') {
+          hopY = -Math.abs(Math.sin(now / 130)) * 7;
+          poseScale = 1.12;
+        } else if (activePose.id === 'pose_panic') {
+          poseOffX = Math.sin(now * 0.14) * 3.8;
+          wobble = Math.sin(now * 0.11) * 0.14;
+        } else if (activePose.id === 'pose_deal') {
+          hopY = Math.sin(now / 180) * 3.5 - 3;
+          poseScale = 1.14;
+        }
+      }
 
       ctx.save();
-      ctx.globalAlpha = vp.alpha;
-      ctx.translate(vp.px, vp.py);
-      ctx.scale(vp.scale, vp.scale);
+      ctx.globalAlpha = activePose ? 1 : vp.alpha;
+      ctx.translate(vp.px + poseOffX, vp.py);
+      ctx.scale(vp.scale * poseScale, vp.scale * poseScale);
 
       // 腳底職能彩色光環與陰影
       ctx.fillStyle = isFrozen ? 'rgba(140, 200, 245, 0.45)' : 'rgba(32, 35, 38, 0.22)';
       ctx.beginPath();
-      ctx.ellipse(0, 14, 15, 6.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 12, 13, 5.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = isFrozen ? '#438CC8' : role.color;
-      ctx.lineWidth = recentlyActive ? 2.8 : 2;
+      ctx.strokeStyle = activePose ? (activePose.color || '#F4C84C') : isFrozen ? '#438CC8' : role.color;
+      ctx.lineWidth = activePose ? 3 : recentlyActive ? 2.5 : 1.8;
       ctx.stroke();
 
-      if (recentlyActive && !isSleeping) {
-        ctx.fillStyle = role.color + '30';
+      if (activePose || (recentlyActive && !isSleeping)) {
+        ctx.fillStyle = (activePose?.color || role.color) + (activePose ? '44' : '2A');
         ctx.beginPath();
-        ctx.ellipse(0, 14, 19, 8.5, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, 12, activePose ? 21 : 17, activePose ? 9 : 7.5, 0, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -957,26 +1109,43 @@ export class StageRenderer {
         ctx.translate(0, hopY);
         ctx.rotate(wobble);
         if (vp.facingLeft) ctx.scale(-1, 1);
-        ctx.drawImage(chibiIc, -21, -26, 42, 42);
+        ctx.drawImage(chibiIc, -18, -23, 36, 36);
         ctx.restore();
       } else {
         ctx.fillStyle = isFrozen ? '#BCE3FA' : '#FFFFFF';
         ctx.beginPath();
-        ctx.arc(0, hopY, 13, 0, Math.PI * 2);
+        ctx.arc(0, hopY, 11.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = role.color;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 2.6;
         ctx.stroke();
         if (roleIc && !isFrozen) {
-          ctx.drawImage(roleIc, -10, hopY - 10, 20, 20);
+          ctx.drawImage(roleIc, -9, hopY - 9, 18, 18);
         }
+      }
+
+      if (activePose) {
+        const poseLabel = `${activePose.icon || ''} ${activePose.label || ''}`.trim();
+        ctx.font = '800 9.5px "Noto Sans TC", sans-serif';
+        const pw = ctx.measureText(poseLabel).width + 12;
+        const pyOff = -33 + hopY * 0.6;
+        ctx.fillStyle = activePose.color || '#F4C84C';
+        roundRect(ctx, -pw / 2, pyOff - 9, pw, 17, 8.5);
+        ctx.fill();
+        ctx.strokeStyle = '#202326';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(poseLabel, 0, pyOff);
       }
 
       if (isFrozen) {
         ctx.fillStyle = '#438CC8';
-        ctx.font = '800 13px sans-serif';
+        ctx.font = '800 12px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('❄', 0, -24);
+        ctx.fillText('❄', 0, -22);
       }
 
       if (p.holdingItem) {
@@ -984,21 +1153,21 @@ export class StageRenderer {
         const heldIc = this.getIcon(heldObj?.iconUrl);
         ctx.fillStyle = '#F4C84C';
         ctx.beginPath();
-        ctx.arc(14, -18 + hopY * 0.5, 9, 0, Math.PI * 2);
+        ctx.arc(13, -15 + hopY * 0.5, 8, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#202326';
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.5;
         ctx.stroke();
         if (heldIc) {
-          ctx.drawImage(heldIc, 7, -25 + hopY * 0.5, 14, 14);
+          ctx.drawImage(heldIc, 7, -21 + hopY * 0.5, 12, 12);
         }
       }
 
       if (isSleeping) {
         const zOff = Math.sin(now / 350 + idx) * 2.5;
         ctx.fillStyle = '#202326';
-        ctx.font = '800 10px monospace';
-        ctx.fillText('Zzz', 15, -18 + zOff);
+        ctx.font = '800 9.5px monospace';
+        ctx.fillText('Zzz', 13, -16 + zOff);
       }
 
       ctx.restore();
@@ -1738,5 +1907,617 @@ export class StageRenderer {
       ctx.fillText(clipped, x + (ic ? 50 : 25), y + boxH / 2 + 0.5);
       ctx.restore();
     });
+  }
+
+  wrapCjkLines(ctx, text, maxWidth, maxLines = 3) {
+    const chars = Array.from(String(text || ''));
+    const lines = [];
+    let cur = '';
+    for (const ch of chars) {
+      if (ch === '\n') {
+        lines.push(cur);
+        cur = '';
+        if (lines.length >= maxLines) break;
+        continue;
+      }
+      const next = cur + ch;
+      if (ctx.measureText(next).width > maxWidth && cur.length > 0) {
+        lines.push(cur);
+        cur = ch;
+        if (lines.length >= maxLines) break;
+      } else {
+        cur = next;
+      }
+    }
+    if (cur && lines.length < maxLines) lines.push(cur);
+    return lines;
+  }
+
+  drawTopBarCompactChips(ctx, startX, y = 10) {
+    const metrics = this.state.metrics || { product: 50, survival: 50, team: 50 };
+    const metricDefs = [
+      { label: '產品', val: metrics.product, color: '#438CC8' },
+      { label: '存活', val: metrics.survival, color: '#82A391' },
+      { label: '耐受', val: metrics.team, color: '#D95446' },
+    ];
+    metricDefs.forEach((m, i) => {
+      const mx = startX + i * 116;
+      ctx.fillStyle = 'rgba(255,255,255,0.12)';
+      roundRect(ctx, mx, y + 3, 108, 28, 14);
+      ctx.fill();
+      ctx.fillStyle = m.color;
+      ctx.beginPath();
+      ctx.arc(mx + 14, y + 17, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#E6DFD3';
+      ctx.font = '700 12px "Noto Sans TC", sans-serif';
+      ctx.fillText(`${m.label} ${Math.round(m.val)}`, mx + 25, y + 17.5);
+    });
+  }
+
+  drawCutsceneTheater(ctx, W, H, now) {
+    const cs = this.state.activeCutscene;
+    const step = cs?.step;
+    if (!cs || !step) return;
+
+    // 1. 全螢幕場景底圖（電影漸層壓暗襯托立繪）
+    const bg = this.getFrameImg(cs.sceneUrl);
+    if (bg) {
+      const scale = Math.max(W / bg.width, H / bg.height);
+      const dw = bg.width * scale;
+      const dh = bg.height * scale;
+      ctx.drawImage(bg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, '#1B2230');
+      grad.addColorStop(1, '#0E121B');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+    }
+    const vig = ctx.createLinearGradient(0, 0, 0, H);
+    vig.addColorStop(0, 'rgba(12, 15, 22, 0.56)');
+    vig.addColorStop(0.45, 'rgba(12, 15, 22, 0.18)');
+    vig.addColorStop(0.75, 'rgba(10, 12, 18, 0.65)');
+    vig.addColorStop(1, 'rgba(8, 10, 15, 0.92)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+
+    // 2. 頂部劇場 HUD（無干擾極簡條）
+    ctx.fillStyle = 'rgba(15, 18, 25, 0.84)';
+    ctx.fillRect(0, 0, W, 52);
+
+    const badgeTxt = cs.badge || `ACT ${this.state.act} 劇情演出`;
+    ctx.font = '800 13.5px "Noto Sans TC", sans-serif';
+    const badgeW = Math.min(340, Math.max(210, ctx.measureText(badgeTxt).width + 32));
+    ctx.fillStyle = '#F4C84C';
+    roundRect(ctx, 20, 10, badgeW, 32, 16);
+    ctx.fill();
+    ctx.fillStyle = '#202326';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeTxt, 20 + badgeW / 2, 26.5);
+
+    const stepX = 20 + badgeW + 10;
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    roundRect(ctx, stepX, 11, 104, 30, 15);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 13px "JetBrains Mono", monospace';
+    ctx.fillText(`對白 ${cs.stepIdx + 1}/${cs.totalSteps}`, stepX + 52, 26.5);
+
+    this.drawTopBarCompactChips(ctx, stepX + 114, 9);
+
+    const resolved = cs.resolvedChoice;
+    const isPromptPending = Boolean(step.promptRole && step.choices?.length && !resolved);
+    const secLeft = Math.max(1, Math.ceil(((cs.autoAdvanceAt || now + 5000) - now) / 1000));
+    const rightTxt = isPromptPending
+      ? `⚡ 等待【${ROLES[step.promptRole]?.name || step.promptRole}】手機決定！`
+      : resolved
+      ? `✅ 已定案｜${secLeft}s 後續演`
+      : `⏳ ${secLeft}s 自動下一句`;
+    ctx.fillStyle = isPromptPending ? '#D95446' : resolved ? '#3E7B5E' : 'rgba(255,255,255,0.14)';
+    roundRect(ctx, W - 310, 10, 290, 32, 16);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.font = '700 13.5px "Noto Sans TC", sans-serif';
+    ctx.fillText(rightTxt, W - 165, 26.5);
+
+    // 3. 多人半身立繪區（左 / 中 / 右站位，說話者高亮聚光、旁聽者微暗退後）
+    const activeSpeakerId = resolved?.replySpeaker || step.speaker;
+    const cast = Array.isArray(step.cast) && step.cast.length > 0 ? step.cast : [activeSpeakerId];
+    const slotXs = cast.length === 1 ? [640] : cast.length === 2 ? [340, 940] : [245, 640, 1035];
+    const entries = cast.map((cid, idx) => {
+      const posSpeaker =
+        (cast.length === 2 && ((step.activePos === 'left' && idx === 0) || (step.activePos === 'right' && idx === 1))) ||
+        (cast.length === 3 &&
+          ((step.activePos === 'left' && idx === 0) ||
+            (step.activePos === 'center' && idx === 1) ||
+            (step.activePos === 'right' && idx === 2)));
+      const isActive = cid === activeSpeakerId || (!resolved && posSpeaker && cid === step.speaker);
+      return { cid, idx, cx: slotXs[idx] || 640, isActive };
+    });
+    // 先畫退後旁聽者，最後畫主說話者疊在前方
+    entries.sort((a, b) => Number(a.isActive) - Number(b.isActive));
+
+    for (const ent of entries) {
+      const ch = CHARACTERS[ent.cid];
+      const img = this.getAnimatedCharImg(ent.cid, now, ent.idx * 1.4);
+      if (!img) continue;
+      const targetH = ent.isActive ? 415 : 348;
+      const scale = targetH / img.height;
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      const bob = ent.isActive ? Math.sin(now / 190) * 3 : Math.sin(now / 450 + ent.idx) * 1.5;
+      const baseY = ent.isActive ? 524 : 538;
+      const dx = ent.cx - dw / 2;
+      const dy = baseY - dh + bob;
+
+      ctx.save();
+      if (ent.isActive) {
+        const spot = ctx.createRadialGradient(ent.cx, baseY - dh * 0.45, 16, ent.cx, baseY - dh * 0.45, 220);
+        spot.addColorStop(0, 'rgba(244, 200, 76, 0.34)');
+        spot.addColorStop(1, 'rgba(244, 200, 76, 0)');
+        ctx.fillStyle = spot;
+        ctx.beginPath();
+        ctx.arc(ent.cx, baseY - dh * 0.45, 220, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.globalAlpha = 0.56;
+      }
+      ctx.drawImage(img, dx, dy, dw, dh);
+
+      if (ent.isActive && step.mood && !resolved) {
+        const mx = ent.cx + dw * 0.28;
+        const my = Math.max(76, dy + 24);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(mx, my, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = ch?.color || '#F4C84C';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.font = '700 20px "Noto Sans TC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#202326';
+        ctx.fillText(step.mood, mx, my + 1);
+      }
+      ctx.restore();
+    }
+
+    // 4. 特定職能分支選擇浮動決策卡（如 Opera/Apple III / Cube 停產）
+    if (step.promptRole && Array.isArray(step.choices) && step.choices.length > 0) {
+      const roleObj = ROLES[step.promptRole] || ROLES.ops;
+      ctx.save();
+      ctx.fillStyle = 'rgba(18, 22, 32, 0.9)';
+      roundRect(ctx, 360, 68, 560, 148, 16);
+      ctx.fill();
+      ctx.strokeStyle = resolved ? '#82A391' : '#F4C84C';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.fillStyle = roleObj.color;
+      roundRect(ctx, 378, 80, 210, 26, 13);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '800 12.5px "Noto Sans TC", sans-serif';
+      ctx.fillText(`${roleObj.icon} ${roleObj.name}專屬關鍵決策`, 483, 93.5);
+
+      step.choices.slice(0, 2).forEach((c, idx) => {
+        const cy = 114 + idx * 46;
+        const isChosen = resolved?.id === c.id;
+        ctx.fillStyle = isChosen ? 'rgba(244, 200, 76, 0.25)' : 'rgba(255,255,255,0.08)';
+        roundRect(ctx, 378, cy, 524, 38, 10);
+        ctx.fill();
+        ctx.strokeStyle = isChosen ? '#F4C84C' : 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = isChosen ? 2.5 : 1.2;
+        ctx.stroke();
+        ctx.fillStyle = isChosen ? '#F4C84C' : '#F6F1E7';
+        ctx.textAlign = 'left';
+        ctx.font = isChosen ? '800 14px "Noto Sans TC", sans-serif' : '600 13.5px "Noto Sans TC", sans-serif';
+        const label = (isChosen ? '✅ ' : '') + (c.label || '');
+        ctx.fillText(label.length > 36 ? label.slice(0, 36) + '…' : label, 392, cy + 19.5);
+      });
+      ctx.restore();
+    }
+
+    // 5. 底部碧藍幻想風 JRPG 透明對白框
+    const boxX = 72;
+    const boxY = 486;
+    const boxW = 1136;
+    const boxH = 188;
+    const boxGrad = ctx.createLinearGradient(0, boxY, 0, boxY + boxH);
+    boxGrad.addColorStop(0, 'rgba(18, 22, 32, 0.90)');
+    boxGrad.addColorStop(1, 'rgba(10, 13, 20, 0.96)');
+    ctx.fillStyle = boxGrad;
+    roundRect(ctx, boxX, boxY, boxW, boxH, 18);
+    ctx.fill();
+    ctx.strokeStyle = '#F4C84C';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 1;
+    roundRect(ctx, boxX + 6, boxY + 6, boxW - 12, boxH - 12, 13);
+    ctx.stroke();
+
+    // 說話者名牌標籤
+    const speakerCh = CHARACTERS[activeSpeakerId] || { name: activeSpeakerId || '旁白', roleTitle: '', color: '#F4C84C' };
+    const spName = speakerCh.name;
+    ctx.font = '800 19px "Noto Sans TC", sans-serif';
+    const tabW = Math.max(176, ctx.measureText(spName).width + 44);
+    ctx.fillStyle = speakerCh.color || '#F4C84C';
+    roundRect(ctx, boxX + 26, boxY - 20, tabW, 40, 20);
+    ctx.fill();
+    ctx.strokeStyle = '#F6F1E7';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(spName, boxX + 26 + tabW / 2, boxY);
+
+    if (speakerCh.roleTitle) {
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#F4C84C';
+      ctx.font = '700 14px "Noto Sans TC", sans-serif';
+      ctx.fillText(speakerCh.roleTitle, boxX + 26 + tabW + 14, boxY + 14);
+    }
+
+    // 逐字吐出劇情台詞（保留真實史實細節）
+    const fullText = resolved?.replyText || step.text || '';
+    const textStartAt = resolved?.at || cs.stepStartedAt || now;
+    const shownCount = Math.max(1, Math.floor(Math.max(0, now - textStartAt) / 28));
+    const charsArr = Array.from(fullText);
+    const visibleStr = charsArr.slice(0, shownCount).join('');
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#F6F1E7';
+    ctx.font = '600 24px "Noto Sans TC", sans-serif';
+    const lines = this.wrapCjkLines(ctx, visibleStr, boxW - 96, 3);
+    lines.forEach((ln, idx) => {
+      ctx.fillText(ln, boxX + 44, boxY + 40 + idx * 38);
+    });
+
+    // 底部操作提示＆閃爍箭頭
+    ctx.fillStyle = 'rgba(255,255,255,0.58)';
+    ctx.font = '600 13px "Noto Sans TC", sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('🔒 劇情演出鎖定期間：請專注大螢幕對話與史實脈絡', boxX + 44, boxY + boxH - 22);
+
+    const triBounce = Math.sin(now / 180) * 4;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#F4C84C';
+    ctx.font = '800 16px "Noto Sans TC", sans-serif';
+    ctx.fillText('NEXT ▼', boxX + boxW - 34, boxY + boxH - 22 + triBounce);
+
+    // 最底層實況條＋公評
+    ctx.fillStyle = '#14171F';
+    ctx.fillRect(0, H - 36, W, 36);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#F4C84C';
+    ctx.font = '700 13px "Noto Sans TC", sans-serif';
+    ctx.fillText('STORY｜', 20, H - 18);
+    ctx.fillStyle = '#E2DDD4';
+    ctx.font = '500 13.5px "Noto Sans TC", sans-serif';
+    ctx.fillText(this.state.logs?.[0]?.text || cs.badge || '', 90, H - 18);
+    this.drawStageChatFeed(ctx, W, H, now, 44);
+  }
+
+  drawBattleArena(ctx, W, H, now) {
+    const b = this.state.activeBattle;
+    if (!b) return;
+
+    // 1. 談判戰場底圖＋戰術透視網格
+    const bg = this.getFrameImg(b.sceneUrl);
+    if (bg) {
+      const scale = Math.max(W / bg.width, H / bg.height);
+      const dw = bg.width * scale;
+      const dh = bg.height * scale;
+      ctx.drawImage(bg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    }
+    ctx.fillStyle = b.phaseIdx > 0 ? 'rgba(32, 10, 14, 0.72)' : 'rgba(14, 18, 28, 0.74)';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.save();
+    ctx.strokeStyle = b.phaseIdx > 0 ? 'rgba(217, 84, 70, 0.22)' : 'rgba(67, 140, 200, 0.22)';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i <= 10; i++) {
+      const xTop = 260 + i * 76;
+      const xBot = -80 + i * 144;
+      ctx.beginPath();
+      ctx.moveTo(xTop, 260);
+      ctx.lineTo(xBot, 480);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 2. 頂部戰況列
+    ctx.fillStyle = '#151923';
+    ctx.fillRect(0, 0, W, 54);
+    ctx.fillStyle = b.phaseIdx > 0 ? '#D95446' : '#F47742';
+    roundRect(ctx, 18, 10, 232, 34, 17);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 14px "Noto Sans TC", sans-serif';
+    ctx.fillText(`⚔️ 談判對戰 · 回合 ${b.round || 1}`, 134, 27.5);
+
+    this.drawTopBarCompactChips(ctx, 276, 10);
+
+    const turnSec = Math.max(0, Math.ceil(((b.turnEndsAt || now) - now) / 1000));
+    const subLen = b.submittedUids?.length || 0;
+    const totLen = Math.max(1, b.totalEligible || 1);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    roundRect(ctx, W - 360, 10, 176, 34, 17);
+    ctx.fill();
+    ctx.fillStyle = '#F6F1E7';
+    ctx.font = '700 13px "Noto Sans TC", sans-serif';
+    ctx.fillText(`已出招 ${subLen} / ${totLen} 人`, W - 272, 27.5);
+
+    ctx.fillStyle = turnSec <= 5 ? '#D95446' : '#F4C84C';
+    roundRect(ctx, W - 172, 10, 154, 34, 17);
+    ctx.fill();
+    ctx.fillStyle = turnSec <= 5 ? '#FFFFFF' : '#202326';
+    ctx.font = '800 14px "JetBrains Mono", monospace';
+    ctx.fillText(`⏳ ${turnSec}s 結算`, W - 95, 27.5);
+
+    // 3. 左側我方四職能陣列（顯示各職能出招狀況＋增益護盾）
+    const players = this.state.players || [];
+    const subSet = new Set(b.submittedUids || []);
+    const roleOrder = ['hardware', 'design', 'strategy', 'ops'];
+    roleOrder.forEach((rk, i) => {
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const cx = 44 + col * 290;
+      const cy = 74 + row * 162;
+      const rDef = ROLES[rk];
+      const members = players.filter((p) => p.role === rk && p.status !== 'sleeping');
+      const readyMembers = members.filter((p) => subSet.has(p.uid));
+      const isWeak = b.weakRole === rk;
+
+      ctx.fillStyle = 'rgba(24, 29, 41, 0.88)';
+      roundRect(ctx, cx, cy, 274, 148, 16);
+      ctx.fill();
+      ctx.strokeStyle = readyMembers.length > 0 ? '#82A391' : isWeak ? '#F4C84C' : rDef.color;
+      ctx.lineWidth = readyMembers.length > 0 || isWeak ? 2.8 : 2;
+      ctx.stroke();
+
+      const rImg = this.getIcon(rDef.iconUrl);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(cx + 38, cy + 44, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = rDef.color;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      if (rImg) {
+        ctx.drawImage(rImg, cx + 18, cy + 24, 40, 40);
+      }
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 16px "Noto Sans TC", sans-serif';
+      ctx.fillText(rDef.name, cx + 72, cy + 32);
+      ctx.fillStyle = isWeak ? '#F4C84C' : '#A9B2C3';
+      ctx.font = '700 12px "Noto Sans TC", sans-serif';
+      ctx.fillText(isWeak ? '★ 本場弱點破盾職能！' : `在場 ${members.length} 人`, cx + 72, cy + 54);
+
+      const skill0 = rDef.battleSkills?.[0];
+      ctx.fillStyle = '#DCE2EE';
+      ctx.font = '600 12px "Noto Sans TC", sans-serif';
+      ctx.fillText(`技能：${skill0?.name || '職能說服'}`, cx + 16, cy + 88);
+
+      ctx.fillStyle = readyMembers.length > 0 ? '#82A391' : 'rgba(255,255,255,0.12)';
+      roundRect(ctx, cx + 16, cy + 106, 242, 28, 14);
+      ctx.fill();
+      ctx.fillStyle = readyMembers.length > 0 ? '#11161C' : '#D8DFEB';
+      ctx.textAlign = 'center';
+      ctx.font = '800 12.5px "Noto Sans TC", sans-serif';
+      ctx.fillText(
+        readyMembers.length > 0 ? `✓ 已出招 ${readyMembers.length}/${Math.max(1, members.length)} 人` : '⏳ 等待手機選招…',
+        cx + 137,
+        cy + 120.5
+      );
+    });
+
+    // Buff 狀態列
+    let buffX = 44;
+    if (b.buffNextTurnPct > 0) {
+      ctx.fillStyle = '#F4C84C';
+      roundRect(ctx, buffX, 404, 260, 34, 17);
+      ctx.fill();
+      ctx.fillStyle = '#202326';
+      ctx.textAlign = 'center';
+      ctx.font = '800 13px "Noto Sans TC", sans-serif';
+      ctx.fillText(`🔥 團隊說服氣場 +${b.buffNextTurnPct}%`, buffX + 130, 421.5);
+      buffX += 272;
+    }
+    if (b.immuneThisTurn) {
+      ctx.fillStyle = '#438CC8';
+      roundRect(ctx, buffX, 404, 280, 34, 17);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.font = '800 13px "Noto Sans TC", sans-serif';
+      ctx.fillText('🛡 本回開啟共識護盾（防禦反擊）', buffX + 140, 421.5);
+    }
+
+    // 4. 右側 BOSS 對峙區（血條＋護盾＋二階段狂暴光環＋多幀動畫）
+    const bx = 668;
+    const bw = 564;
+    ctx.fillStyle = 'rgba(20, 23, 33, 0.92)';
+    roundRect(ctx, bx, 74, bw, 118, 16);
+    ctx.fill();
+    ctx.strokeStyle = b.phaseIdx > 0 ? '#D95446' : '#F4C84C';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 21px "Noto Sans TC", sans-serif';
+    ctx.fillText(b.bossName || '談判對手', bx + 20, 98);
+
+    ctx.fillStyle = b.phaseIdx > 0 ? '#D95446' : '#F47742';
+    roundRect(ctx, bx + bw - 210, 82, 192, 26, 13);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.font = '800 12px "Noto Sans TC", sans-serif';
+    const pTitle = b.phaseName || `Phase ${Number(b.phaseIdx || 0) + 1}`;
+    ctx.fillText(pTitle.length > 18 ? pTitle.slice(0, 18) + '…' : pTitle, bx + bw - 114, 95.5);
+
+    // HP Bar
+    const hpPct = Math.max(0, Math.min(1, Number(b.hp || 0) / Math.max(1, b.maxHp || 1)));
+    ctx.fillStyle = '#0F1219';
+    roundRect(ctx, bx + 20, 122, bw - 40, 22, 11);
+    ctx.fill();
+    if (hpPct > 0) {
+      const hpGrad = ctx.createLinearGradient(bx + 20, 0, bx + bw - 20, 0);
+      hpGrad.addColorStop(0, '#D95446');
+      hpGrad.addColorStop(1, '#F47742');
+      ctx.fillStyle = hpGrad;
+      roundRect(ctx, bx + 20, 122, Math.max(18, (bw - 40) * hpPct), 22, 11);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 12.5px "JetBrains Mono", monospace';
+    ctx.fillText(`HP ${b.hp} / ${b.maxHp}`, bx + bw / 2, 133.5);
+
+    // 心理防線護盾＋弱點
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#A9B8D0';
+    ctx.font = '700 12.5px "Noto Sans TC", sans-serif';
+    ctx.fillText('心理防線護盾：', bx + 20, 168);
+    const maxSh = Math.max(1, b.maxShield || 3);
+    for (let s = 0; s < maxSh; s++) {
+      const sx = bx + 116 + s * 28;
+      const activeSh = s < (b.shield || 0);
+      ctx.fillStyle = activeSh ? '#438CC8' : 'rgba(255,255,255,0.12)';
+      roundRect(ctx, sx, 157, 22, 20, 6);
+      ctx.fill();
+      ctx.strokeStyle = activeSh ? '#9BD0FF' : 'rgba(255,255,255,0.25)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    const weakRole = ROLES[b.weakRole] || ROLES.ops;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#F4C84C';
+    ctx.font = '800 13px "Noto Sans TC", sans-serif';
+    ctx.fillText(`弱點職能：${weakRole.icon} ${weakRole.name}`, bx + bw - 20, 168);
+
+    // Boss Animated Sprite + 受擊震動 + 狂暴光環
+    const isHitFlash = Boolean(b.lastResolved && now - b.lastResolved.at < 1050 && b.lastResolved.totalDmg > 0);
+    const shakeX = isHitFlash ? Math.sin(now * 0.08) * 9 : 0;
+    const bossCx = bx + bw / 2 + shakeX;
+    const bossCy = 326 + Math.sin(now / 280) * 4;
+    if (b.phaseIdx > 0) {
+      const auraR = 128 + Math.sin(now / 160) * 10;
+      const aura = ctx.createRadialGradient(bossCx, bossCy - 20, 18, bossCx, bossCy - 20, auraR);
+      aura.addColorStop(0, 'rgba(217, 84, 70, 0.55)');
+      aura.addColorStop(1, 'rgba(217, 84, 70, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(bossCx, bossCy - 20, auraR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const bossImg = this.getAnimatedCharImg(b.bossId, now, 0);
+    if (bossImg) {
+      const bh = 248;
+      const bScale = bh / bossImg.height;
+      const bwImg = bossImg.width * bScale;
+      ctx.drawImage(bossImg, bossCx - bwImg / 2, bossCy - bh / 2 - 14, bwImg, bh);
+    }
+
+    // 下回反擊預告條
+    ctx.fillStyle = 'rgba(244, 200, 76, 0.16)';
+    roundRect(ctx, bx, 408, bw, 42, 12);
+    ctx.fill();
+    ctx.strokeStyle = '#F4C84C';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#F4C84C';
+    ctx.font = '800 13px "Noto Sans TC", sans-serif';
+    const intentName = b.nextIntent?.name || '高壓質疑';
+    const intentDesc = b.nextIntent?.text || '將扣減團隊指標！建議出招破盾或開啟護盾道具';
+    const intentLine = `⚠️ Boss 下回預告【${intentName}】：${intentDesc}`;
+    ctx.fillText(intentLine.length > 42 ? intentLine.slice(0, 42) + '…' : intentLine, bx + 16, 429.5);
+
+    // 5. 底部戰報＆操作指示面板
+    const logY = 472;
+    const logH = 196;
+    ctx.fillStyle = 'rgba(16, 20, 29, 0.94)';
+    roundRect(ctx, 44, logY, W - 88, logH, 16);
+    ctx.fill();
+    ctx.strokeStyle = b.lastResolved?.phaseTransformed ? '#D95446' : '#F4C84C';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#F4C84C';
+    ctx.font = '800 15px "Noto Sans TC", sans-serif';
+    ctx.fillText('📜 本場談判即時戰報', 68, logY + 28);
+
+    const lr = b.lastResolved;
+    if (lr) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 18px "Noto Sans TC", sans-serif';
+      const dmgTxt = `我方團隊說服輸出 ${lr.totalDmg} 點` + (lr.shieldBroken ? '（💥 擊破 Boss 心理護盾！）' : '');
+      ctx.fillText(dmgTxt, 68, logY + 62);
+      ctx.fillStyle = '#F4C84C';
+      ctx.font = '600 15px "Noto Sans TC", sans-serif';
+      const sumLines = this.wrapCjkLines(ctx, lr.summary || lr.bossMove || '', 680, 2);
+      sumLines.forEach((s, i) => ctx.fillText(s, 68, logY + 94 + i * 26));
+      if (lr.phaseTransformed) {
+        ctx.fillStyle = '#FF7E6E';
+        ctx.font = '800 15px "Noto Sans TC", sans-serif';
+        ctx.fillText('⚡ BOSS 進入二階段狂暴形態！', 68, logY + 158);
+      } else if (lr.bossMove) {
+        ctx.fillStyle = '#A8B7CC';
+        ctx.font = '600 14px "Noto Sans TC", sans-serif';
+        ctx.fillText(`對手動向：${lr.bossMove}`.slice(0, 48), 68, logY + 158);
+      }
+    } else {
+      ctx.fillStyle = '#E6E2D8';
+      ctx.font = '600 17px "Noto Sans TC", sans-serif';
+      ctx.fillText(b.bossTitle || '談判開始！全班同學請用手機選擇「職能說服技」或「背包道具」出招！', 68, logY + 66);
+      ctx.fillStyle = '#82A391';
+      ctx.font = '700 14.5px "Noto Sans TC", sans-serif';
+      ctx.fillText(`💡 提示：護盾擊破後，全隊說服傷害與企業指標加分大幅提升！`, 68, logY + 106);
+    }
+
+    // 右側手機指令提示卡
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    roundRect(ctx, W - 442, logY + 18, 376, logH - 36, 12);
+    ctx.fill();
+    ctx.fillStyle = '#F4C84C';
+    ctx.font = '800 14px "Noto Sans TC", sans-serif';
+    ctx.fillText('📱 學生手機戰術面板', W - 422, logY + 42);
+    ctx.fillStyle = '#DCE2EC';
+    ctx.font = '600 13.5px "Noto Sans TC", sans-serif';
+    ctx.fillText('1. 點選任一【職務談判技】即可投入本回攻勢', W - 422, logY + 76);
+    ctx.fillText('2. 背包內的稀有道具可於此戰直接發揮神效！', W - 422, logY + 104);
+    ctx.fillText('3. 全員出招或倒數結束後將立刻演繹結算！', W - 422, logY + 132);
+
+    this.updateAndDrawEffects(ctx, W, H, true);
+    ctx.fillStyle = '#12151C';
+    ctx.fillRect(0, H - 36, W, 36);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#F4C84C';
+    ctx.font = '700 13px "Noto Sans TC", sans-serif';
+    ctx.fillText('BATTLE｜', 20, H - 18);
+    ctx.fillStyle = '#E2DDD4';
+    ctx.font = '500 13.5px "Noto Sans TC", sans-serif';
+    ctx.fillText(this.state.logs?.[0]?.text || '', 96, H - 18);
+    this.drawStageChatFeed(ctx, W, H, now, 44);
   }
 }

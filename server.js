@@ -12,8 +12,12 @@ import {
   GRID,
   ROLES,
   ROLE_IDS,
+  ROLE_WEIGHTS,
   CHARACTERS,
   SCENES,
+  PLAYER_ACTIONS,
+  CUTSCENES,
+  BATTLES,
   ACTS,
   TRIVIA,
   ITEMS,
@@ -65,6 +69,7 @@ const MOVE_WINDOW_MS = 1000;
 const MAX_MOVES_PER_WINDOW = 2;
 const FREEZE_DURATION_MS = 30_000;
 const TRIVIA_COOLDOWN_MS = 5_000;
+const BATTLE_ROUND_MS = 12_000;
 
 const rooms = new Map();
 
@@ -77,7 +82,7 @@ function makeRoomCode() {
   return code;
 }
 
-function getActWalkableSet(actNum, unlockedGates) {
+function getActWalkableSet(actNum, unlockedGates, sealedZones = new Set()) {
   const act = ACTS[actNum];
   const merged = new Set(act.walkableDef.base);
   for (const gid of unlockedGates) {
@@ -86,7 +91,47 @@ function getActWalkableSet(actNum, unlockedGates) {
       for (const cell of gateCells) merged.add(cell);
     }
   }
+  if (sealedZones && sealedZones.size > 0 && Array.isArray(act.rooms)) {
+    for (const rm of act.rooms) {
+      if (!sealedZones.has(rm.id)) continue;
+      const [c1, r1, c2, r2] = rm.rect;
+      for (let c = c1; c <= c2; c++) {
+        for (let r = r1; r <= r2; r++) {
+          merged.delete(`${c},${r}`);
+        }
+      }
+    }
+  }
   return merged;
+}
+
+function sealRoomAndEvacuate(room, sealInfo) {
+  if (!sealInfo || !sealInfo.id) return;
+  if (!room.sealedZones) room.sealedZones = new Set();
+  if (room.sealedZones.has(sealInfo.id)) return;
+  room.sealedZones.add(sealInfo.id);
+  const walkable = getActWalkableSet(room.act, room.unlockedGates, room.sealedZones);
+  const act = ACTS[room.act];
+  const sealedRm = (act.rooms || []).find((rm) => rm.id === sealInfo.id);
+  if (!sealedRm) return;
+  const [c1, r1, c2, r2] = sealedRm.rect;
+
+  // 若有玩家或機器人仍留在被封鎖的舊空間或分支空間，安全推送到下一個開放區域入口
+  let fallback = { c: c2 + 3, r: Math.floor((r1 + r2) / 2) };
+  if (!walkable.has(`${fallback.c},${fallback.r}`)) {
+    const firstSafe = Array.from(walkable)[0];
+    if (firstSafe) {
+      const [fc, fr] = firstSafe.split(',').map(Number);
+      fallback = { c: fc, r: fr };
+    }
+  }
+  for (const p of room.players.values()) {
+    if (!walkable.has(`${p.c},${p.r}`)) {
+      p.c = fallback.c;
+      p.r = fallback.r;
+    }
+  }
+  pushLog(room, `🔒 ${sealInfo.label || sealedRm.label + ' 已封鎖，無法再進入！'}`, 'warn');
 }
 
 function createRoom(requestedCode) {
@@ -97,18 +142,21 @@ function createRoom(requestedCode) {
     code,
     hostKey,
     createdAt: now,
-    phase: 'lobby', // lobby | playing | voting | ended
+    phase: 'lobby', // lobby | cutscene | playing | battle | voting | act_complete | ended
     lockedJoin: false,
     act: 1,
     actStartedAt: now,
     actLockSeconds: ACTS[1].minLockSeconds,
     unlockedGates: new Set(),
+    sealedZones: new Set(),
     solvedNodes: new Set(),
     deliveredItems: new Set(), // e.g. ['woz_board', 'byteshop_order']
     teamInventory: new Set(['turtleneck', 'idea_note']),
     chargeProgress: {}, // nodeId -> { ms, holders: [] }
     metrics: { product: 50, survival: 50, team: 50 },
     votes: {}, // actNum -> { active, startedAt, endsAt, counts: {A,B}, voters: Map<uid,opt>, winner }
+    activeCutscene: null,
+    activeBattle: null,
     discoverers: [], // [{ uid, nickname, role, title, act, at }]
     saveHistory: [], // RPG 自動/手動分支存檔紀錄
     chatMessages: [], // [{ id, uid, nickname, role, text, stickerEmoji, isHost, isItemEffect, at }]
@@ -116,7 +164,7 @@ function createRoom(requestedCode) {
     showStageChat: true,
     storyBeat: null, // { id, badge, title, detail, actor, at }
     logs: [
-      { id: 'init', text: '展示廳已開啟！請用手機掃描 QR Code 輸入學號與 4 字內短暱稱進房。', tone: 'info', at: now },
+      { id: 'init', text: '展示廳已開啟！請用手機掃描 QR Code 輸入學號與 4 字內短暱稱進房（依蘋果史實比例隨機配發職務）。', tone: 'info', at: now },
     ],
     players: new Map(), // uid -> player
     studentIndex: new Map(), // studentId -> uid
@@ -223,6 +271,7 @@ function serializeRoomSnapshot(room, meta = {}) {
     phase: room.phase,
     actLockSeconds: meta.actLockSeconds !== undefined ? Number(meta.actLockSeconds) : remainingLockSec,
     unlockedGates: Array.from(room.unlockedGates),
+    sealedZones: Array.from(room.sealedZones || []),
     solvedNodes: Array.from(room.solvedNodes),
     deliveredItems: Array.from(room.deliveredItems),
     teamInventory: Array.from(room.teamInventory || []),
@@ -269,6 +318,7 @@ function restoreRoomFromSnapshot(room, snap) {
   room.actStartedAt = now;
   room.actLockSeconds = Math.max(0, Math.min(120, Number(snap.actLockSeconds ?? 0)));
   room.unlockedGates = new Set(Array.isArray(snap.unlockedGates) ? snap.unlockedGates : []);
+  room.sealedZones = new Set(Array.isArray(snap.sealedZones) ? snap.sealedZones : []);
   room.solvedNodes = new Set(Array.isArray(snap.solvedNodes) ? snap.solvedNodes : []);
   room.deliveredItems = new Set(Array.isArray(snap.deliveredItems) ? snap.deliveredItems : []);
   room.teamInventory = new Set(
@@ -283,6 +333,8 @@ function restoreRoomFromSnapshot(room, snap) {
     team: clampMetric(Number(snap.metrics?.team ?? 50)),
   };
   room.discoverers = Array.isArray(snap.discoverers) ? snap.discoverers.slice(0, 40) : [];
+  room.activeCutscene = null;
+  room.activeBattle = null;
 
   room.votes = {};
   if (snap.votes && typeof snap.votes === 'object') {
@@ -300,7 +352,7 @@ function restoreRoomFromSnapshot(room, snap) {
     }
   }
 
-  const walkable = getActWalkableSet(room.act, room.unlockedGates);
+  const walkable = getActWalkableSet(room.act, room.unlockedGates, room.sealedZones);
   const metaList = Array.isArray(snap.playersMeta) ? snap.playersMeta : [];
   const byUid = new Map(metaList.map((m) => [m.uid, m]));
   const bySid = new Map(metaList.map((m) => [m.studentId, m]));
@@ -310,6 +362,7 @@ function restoreRoomFromSnapshot(room, snap) {
     p.lastActiveAt = now;
     p.lastInteractAt = now;
     p.frozenUntil = 0;
+    p.battleUsedItems = new Set();
     if (p.isBot) {
       const sp = assignSpawn(room, room.act);
       p.c = sp.c;
@@ -377,13 +430,396 @@ function assignSpawn(room, actNum) {
   return { ...spawns[idx] };
 }
 
-function assignRole(room, preferredRole) {
-  if (preferredRole && ROLES[preferredRole]) return preferredRole;
+// 依賈伯斯時期組織真實人數比例（40% 硬體 / 25% 設計 / 20% 商策 / 15% 營運治理）隨機配發職能
+function assignWeightedRole(room, explicitOverride = null) {
+  if (explicitOverride && ROLES[explicitOverride]) return explicitOverride;
   const counts = Object.fromEntries(ROLE_IDS.map((id) => [id, 0]));
+  let total = 0;
   for (const p of room.players.values()) {
-    if (counts[p.role] !== undefined) counts[p.role]++;
+    if (!p.isBot && counts[p.role] !== undefined) {
+      counts[p.role]++;
+      total++;
+    }
   }
-  return ROLE_IDS.slice().sort((a, b) => counts[a] - counts[b])[0];
+  const targetTotal = total + 1;
+  // 依比例缺口加權隨機抽樣，兼顧隨機樂趣與全班比例趨近 40/25/20/15
+  const scored = ROLE_IDS.map((id) => {
+    const deficit = (ROLE_WEIGHTS[id] || 0.25) * targetTotal - counts[id];
+    const jitter = (Math.random() - 0.5) * 0.65;
+    return { id, score: deficit + jitter };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0].id;
+}
+
+// ============ 全螢幕《碧藍幻想》式多角色劇場系統（期間鎖定移動與地圖互動） ============
+function startCutscene(room, cutsceneId) {
+  const cs = CUTSCENES[cutsceneId];
+  if (!cs || !cs.steps?.length) return false;
+  const now = Date.now();
+  room.phase = 'cutscene';
+  room.activeCutscene = {
+    id: cs.id,
+    stepIdx: 0,
+    startedAt: now,
+    stepStartedAt: now,
+    autoAdvanceAt: cs.steps[0].promptRole ? 0 : now + (cs.autoAdvanceMs || 4800),
+    resolvedChoice: null,
+  };
+  pushLog(room, `🎭 【劇情劇場】${cs.badge}（全體移動鎖定，請看大螢幕）`, 'act');
+  return true;
+}
+
+function advanceCutscene(room, forceNext = false, skipAll = false) {
+  const ac = room.activeCutscene;
+  if (!ac) return false;
+  const cs = CUTSCENES[ac.id];
+  if (!cs) {
+    room.activeCutscene = null;
+    room.phase = 'playing';
+    return true;
+  }
+  const now = Date.now();
+  const curStep = cs.steps[ac.stepIdx];
+  if (!forceNext && !skipAll && curStep?.promptRole && !ac.resolvedChoice) {
+    return false;
+  }
+  if (!skipAll && ac.stepIdx + 1 < cs.steps.length) {
+    ac.stepIdx += 1;
+    ac.stepStartedAt = now;
+    ac.resolvedChoice = null;
+    const nextStep = cs.steps[ac.stepIdx];
+    ac.autoAdvanceAt = nextStep.promptRole ? 0 : now + (cs.autoAdvanceMs || 4800);
+    return true;
+  }
+  // 劇本播映完畢
+  room.activeCutscene = null;
+  if (cs.onFinish?.type === 'start_battle' && cs.onFinish.battleId) {
+    startBattle(room, cs.onFinish.battleId);
+  } else if (cs.onFinish?.type === 'open_vote') {
+    room.phase = 'playing';
+    startVoteForAct(room);
+  } else {
+    room.phase = 'playing';
+  }
+  return true;
+}
+
+function handleCutsceneChoice(room, player, choiceId, ws) {
+  const ac = room.activeCutscene;
+  if (room.phase !== 'cutscene' || !ac) return;
+  const cs = CUTSCENES[ac.id];
+  const step = cs?.steps?.[ac.stepIdx];
+  if (!step || !step.promptRole || !Array.isArray(step.choices)) return;
+
+  const soloOrMissing = countActiveHumans(room) <= 1 || !hasActiveRole(room, step.promptRole);
+  if (player.role !== step.promptRole && !soloOrMissing) {
+    const needName = ROLES[step.promptRole]?.name || step.promptRole;
+    sendJson(ws, { type: 'toast', tone: 'warn', text: `此劇情分歧需由【${needName}】拍板決定！` });
+    return;
+  }
+  if (ac.resolvedChoice) return;
+
+  const chosen = step.choices.find((c) => c.id === choiceId);
+  if (!chosen) return;
+
+  applyMetricsDelta(room, chosen.delta);
+  const now = Date.now();
+  ac.resolvedChoice = {
+    id: chosen.id,
+    choiceId: chosen.id,
+    label: chosen.label,
+    actorName: player.nickname,
+    actorRole: ROLES[player.role]?.name || '',
+    replySpeaker: chosen.replySpeaker || step.speaker,
+    replyText: chosen.replyText,
+    at: now,
+  };
+  ac.autoAdvanceAt = now + 3600;
+  pushLog(room, `🎬 ${player.nickname}（${ROLES[player.role]?.shortTag}）拍板：${chosen.label}`, 'act');
+  broadcastRoom(room, true);
+}
+
+// ============ 談判／糾紛對戰引擎（回合制 RPG Boss 戰＋背包道具實戰＋雙階段終極 Boss） ============
+function startBattle(room, battleId) {
+  const def = BATTLES[battleId];
+  if (!def) {
+    startVoteForAct(room);
+    return false;
+  }
+  const now = Date.now();
+  room.phase = 'battle';
+  for (const p of room.players.values()) {
+    p.battleUsedItems = new Set();
+  }
+  room.activeBattle = {
+    id: def.id,
+    act: def.act,
+    bossId: def.bossId,
+    bossName: def.bossName,
+    bossTitle: def.bossTitle,
+    sceneUrl: def.sceneUrl,
+    hp: def.maxHp,
+    maxHp: def.maxHp,
+    shield: def.maxShield,
+    maxShield: def.maxShield,
+    phaseIdx: 0,
+    round: 1,
+    turnEndsAt: now + BATTLE_ROUND_MS,
+    buffNextTurnPct: 0,
+    immuneThisTurn: false,
+    lastResolved: {
+      at: now,
+      summary: `${def.bossName} 現身對峙！請用手機選擇「職能談判招式」或發動「背包稀有道具」！`,
+      totalDmg: 0,
+      shieldBroken: 0,
+      bossMove: null,
+      phaseTransformed: '',
+    },
+    submissions: new Map(),
+  };
+  emitAutoSave(room, {
+    branchKey: `act${room.act}_pre_battle_${def.id}`,
+    badge: `⚔ 談判戰前｜自動存檔`,
+    title: def.bossTitle,
+    subtitle: '開戰前存檔點：讀檔可重新規劃職能招式與道具順序！',
+  });
+  pushLog(room, `⚔️ 進入【${def.bossTitle}】！全班可於手機出招並發動道具卡！`, 'act');
+  scheduleBotBattleMoves(room);
+  return true;
+}
+
+function scheduleBotBattleMoves(room) {
+  const ab = room.activeBattle;
+  if (!ab || room.phase !== 'battle') return;
+  const roundSnap = ab.round;
+  for (const uid of room.bots) {
+    const bot = room.players.get(uid);
+    if (!bot || bot.status === 'sleeping') continue;
+    setTimeout(() => {
+      if (room.phase !== 'battle' || !room.activeBattle || room.activeBattle.round !== roundSnap) return;
+      if (room.activeBattle.submissions.has(uid)) return;
+      const roleDef = ROLES[bot.role] || ROLES.hardware;
+      const skills = roleDef.battleSkills || [];
+      const pick = skills[Math.floor(Math.random() * skills.length)];
+      if (pick) {
+        room.activeBattle.submissions.set(uid, {
+          kind: 'skill',
+          id: pick.id,
+          actorName: bot.nickname,
+          role: bot.role,
+        });
+        checkBattleEarlyResolve(room);
+        scheduleBroadcast(room);
+      }
+    }, 1000 + Math.random() * 2500);
+  }
+}
+
+function handleBattleSubmission(room, player, actionKind, actionId, ws) {
+  const ab = room.activeBattle;
+  if (room.phase !== 'battle' || !ab) return;
+  const now = Date.now();
+  if (player.frozenUntil > now) {
+    sendJson(ws, { type: 'toast', tone: 'error', text: '冷凍期間無法出招！' });
+    return;
+  }
+  player.lastActiveAt = now;
+  if (player.status === 'sleeping') player.status = 'active';
+
+  if (actionKind === 'item') {
+    const item = ITEMS[actionId];
+    const owned = player.inventory?.has(actionId) || room.teamInventory?.has(actionId);
+    if (!item || !item.battleEffect || !owned) {
+      sendJson(ws, { type: 'toast', tone: 'warn', text: '背包中沒有這張可用道具卡！' });
+      return;
+    }
+    if (!player.battleUsedItems) player.battleUsedItems = new Set();
+    if (player.battleUsedItems.has(actionId)) {
+      sendJson(ws, { type: 'toast', tone: 'warn', text: `【${item.name}】本場談判戰已發動過囉！` });
+      return;
+    }
+    ab.submissions.set(player.uid, {
+      kind: 'item',
+      id: actionId,
+      actorName: player.nickname,
+      role: player.role,
+    });
+    sendJson(ws, { type: 'battle_ack', actionKind: 'item', actionId, label: item.name });
+  } else {
+    const roleDef = ROLES[player.role] || ROLES.hardware;
+    const skill = (roleDef.battleSkills || []).find((s) => s.id === actionId);
+    if (!skill) {
+      sendJson(ws, { type: 'toast', tone: 'warn', text: '找不到該職能招式！' });
+      return;
+    }
+    ab.submissions.set(player.uid, {
+      kind: 'skill',
+      id: skill.id,
+      actorName: player.nickname,
+      role: player.role,
+    });
+    sendJson(ws, { type: 'battle_ack', actionKind: 'skill', actionId, label: skill.name });
+  }
+
+  checkBattleEarlyResolve(room);
+  scheduleBroadcast(room);
+}
+
+function checkBattleEarlyResolve(room) {
+  const ab = room.activeBattle;
+  if (!ab || room.phase !== 'battle') return;
+  const now = Date.now();
+  let eligible = 0;
+  for (const p of room.players.values()) {
+    if ((p.connected || p.isBot) && p.status !== 'sleeping' && p.frozenUntil <= now) {
+      eligible++;
+    }
+  }
+  if (eligible > 0 && ab.submissions.size >= eligible) {
+    resolveBattleRound(room);
+  }
+}
+
+function resolveBattleRound(room, forceVictory = false) {
+  const ab = room.activeBattle;
+  if (!ab || room.phase !== 'battle') return;
+  const def = BATTLES[ab.id];
+  const now = Date.now();
+
+  if (forceVictory) {
+    ab.hp = 0;
+  }
+
+  let rawDmg = 0;
+  let totalShieldBreak = 0;
+  let nextTurnBuff = 0;
+  let immune = ab.immuneThisTurn;
+  const combinedDelta = { product: 0, survival: 0, team: 0 };
+  const highlightLog = [];
+  const subs = Array.from(ab.submissions.entries());
+
+  if (subs.length === 0 && !forceVictory) {
+    // 沒人出手也給小幅團隊壓力提醒，進入下一回合
+    highlightLog.push('本回合無人遞交談判牌');
+  }
+
+  const count = Math.max(1, subs.length);
+  const scaleFactor = count <= 2 ? 2.15 : count <= 6 ? 1.45 : 4.2 / Math.sqrt(count);
+  const buffMult = 1 + (ab.buffNextTurnPct || 0) / 100;
+
+  for (const [uid, sub] of subs) {
+    const player = room.players.get(uid);
+    if (sub.kind === 'item') {
+      const it = ITEMS[sub.id];
+      const eff = it?.battleEffect;
+      if (eff) {
+        if (player) {
+          if (!player.battleUsedItems) player.battleUsedItems = new Set();
+          player.battleUsedItems.add(sub.id);
+        }
+        rawDmg += (eff.power || 0) * (count <= 2 ? 1.35 : 0.85);
+        totalShieldBreak += eff.shieldBreak || 0;
+        if (eff.buffAllPct) nextTurnBuff = Math.max(nextTurnBuff, eff.buffAllPct);
+        if (eff.immuneTurns) immune = true;
+        if (eff.delta) {
+          combinedDelta.product += eff.delta.product || 0;
+          combinedDelta.survival += eff.delta.survival || 0;
+          combinedDelta.team += eff.delta.team || 0;
+        }
+        highlightLog.push(`${sub.actorName} 發動【${it.name}】`);
+      }
+    } else {
+      const roleDef = ROLES[sub.role] || ROLES.hardware;
+      const skill = roleDef.battleSkills?.find((s) => s.id === sub.id);
+      if (skill) {
+        const weakBonus = def.weakRole === sub.role ? 1.3 : 1.0;
+        rawDmg += (skill.dmg || 20) * scaleFactor * weakBonus;
+        if (skill.shieldBreak) totalShieldBreak = Math.max(totalShieldBreak, skill.shieldBreak);
+        if (skill.buffAllPct) nextTurnBuff = Math.max(nextTurnBuff, skill.buffAllPct);
+        if (skill.delta) {
+          const cap = count > 4 ? 0.5 : 1;
+          combinedDelta.product += (skill.delta.product || 0) * cap;
+          combinedDelta.survival += (skill.delta.survival || 0) * cap;
+          combinedDelta.team += (skill.delta.team || 0) * cap;
+        }
+        if (highlightLog.length < 3) {
+          highlightLog.push(`${sub.actorName} 使出「${skill.name}」`);
+        }
+      }
+    }
+  }
+
+  // 護盾減傷邏輯：有護盾時先扣護盾，破盾後剩餘火力直貫本體
+  const shieldBroken = Math.min(ab.shield, totalShieldBreak);
+  ab.shield = Math.max(0, ab.shield - totalShieldBreak);
+  const dmgMultiplier = ab.shield > 0 ? 0.55 * buffMult : 1.15 * buffMult;
+  const totalDmg = forceVictory ? ab.hp : Math.max(subs.length ? 25 : 0, Math.round(rawDmg * dmgMultiplier));
+  ab.hp = Math.max(0, ab.hp - totalDmg);
+
+  applyMetricsDelta(room, {
+    product: Math.round(Math.min(12, Math.max(-8, combinedDelta.product))),
+    survival: Math.round(Math.min(16, Math.max(-8, combinedDelta.survival))),
+    team: Math.round(Math.min(12, Math.max(-8, combinedDelta.team))),
+  });
+
+  // 檢查 2 階段 Boss 變身（第三幕終極 Boss 半血時覺醒！）
+  let phaseTransformed = '';
+  const nextPhase = def.phases[ab.phaseIdx + 1];
+  if (ab.hp > 0 && nextPhase && (ab.hp / ab.maxHp) * 100 <= nextPhase.thresholdHpPct) {
+    ab.phaseIdx += 1;
+    ab.bossName = nextPhase.bossNameOverride || ab.bossName;
+    ab.shield = Math.max(ab.shield, nextPhase.shieldRestore || 2);
+    phaseTransformed = nextPhase.transformText || `${ab.bossName} 進入最終形態！`;
+  }
+
+  // 若 Boss 尚未倒下，執行 Boss 回合反擊
+  let bossMove = null;
+  if (ab.hp > 0) {
+    const phDef = def.phases[ab.phaseIdx] || def.phases[0];
+    const bSkills = phDef.bossSkills || [];
+    const pickBoss = bSkills[ab.round % bSkills.length];
+    if (pickBoss) {
+      if (immune) {
+        bossMove = { name: `${pickBoss.name}（已被護盾完全擋下！）`, text: '全隊憑藉風險防線零傷害化解危機！' };
+      } else {
+        bossMove = pickBoss;
+        applyMetricsDelta(room, {
+          team: pickBoss.teamDelta || 0,
+          survival: pickBoss.survivalDelta || 0,
+        });
+      }
+    }
+    ab.round += 1;
+    ab.turnEndsAt = now + BATTLE_ROUND_MS;
+    ab.buffNextTurnPct = nextTurnBuff;
+    ab.immuneThisTurn = false;
+    ab.submissions.clear();
+    ab.lastResolved = {
+      at: now,
+      summary: highlightLog.join(' · ') || '雙方僵持交鋒！',
+      totalDmg,
+      shieldBroken,
+      bossMove,
+      phaseTransformed,
+    };
+    if (phaseTransformed) pushLog(room, `🔥 ${phaseTransformed}`, 'act');
+    scheduleBotBattleMoves(room);
+    broadcastRoom(room, true);
+    return;
+  }
+
+  // Boss 擊破勝利！
+  room.activeBattle = null;
+  for (const p of room.players.values()) p.battleUsedItems = new Set();
+  const vBeat = def.victoryBeat;
+  if (vBeat) setStoryBeat(room, vBeat);
+  pushLog(room, `🏆 成功突破【${def.bossName}】！全班準備作出歷史抉擇！`, 'act');
+  room.phase = 'playing';
+  if (def.onWin?.type === 'open_vote') {
+    startVoteForAct(room);
+  }
+  broadcastRoom(room, true);
 }
 
 function buildPublicRoomState(room) {
@@ -401,7 +837,7 @@ function buildPublicRoomState(room) {
       role: p.role,
       c: p.c,
       r: p.r,
-      status: p.frozenUntil > now ? 'frozen' : p.status, // active | sleeping | frozen
+      status: p.frozenUntil > now ? 'frozen' : p.status,
       connected: p.connected,
       holdingItem: p.holdingItem,
       lastMoveAt: p.lastMoveAt,
@@ -409,9 +845,65 @@ function buildPublicRoomState(room) {
       achievements: Array.from(p.achievements),
       eggsFound: Array.from(p.eggsFound),
       inventory: Array.from(p.inventory || []),
+      battleUsedItems: Array.from(p.battleUsedItems || []),
       lastSticker: p.lastSticker && now - p.lastSticker.at < 4600 ? p.lastSticker : null,
+      activePose: p.activePose && now - p.activePose.at < 3200 ? p.activePose : null,
       isBot: Boolean(p.isBot),
     });
+  }
+
+  let activeCutscenePublic = null;
+  if (room.phase === 'cutscene' && room.activeCutscene) {
+    const cs = CUTSCENES[room.activeCutscene.id];
+    const step = cs?.steps?.[room.activeCutscene.stepIdx];
+    if (cs && step) {
+      activeCutscenePublic = {
+        id: cs.id,
+        badge: cs.badge,
+        sceneUrl: cs.sceneUrl,
+        stepIdx: room.activeCutscene.stepIdx,
+        totalSteps: cs.steps.length,
+        stepStartedAt: room.activeCutscene.stepStartedAt,
+        autoAdvanceAt: room.activeCutscene.autoAdvanceAt,
+        resolvedChoice: room.activeCutscene.resolvedChoice,
+        step,
+        canProxyRoleChoice: Boolean(step.promptRole && (soloMode || !hasActiveRole(room, step.promptRole))),
+      };
+    }
+  }
+
+  let activeBattlePublic = null;
+  if (room.phase === 'battle' && room.activeBattle) {
+    const ab = room.activeBattle;
+    const bDef = BATTLES[ab.id];
+    const phDef = bDef?.phases?.[ab.phaseIdx] || bDef?.phases?.[0];
+    let eligible = 0;
+    for (const p of room.players.values()) {
+      if ((p.connected || p.isBot) && p.status !== 'sleeping' && p.frozenUntil <= now) eligible++;
+    }
+    activeBattlePublic = {
+      id: ab.id,
+      act: ab.act,
+      bossId: ab.bossId,
+      bossName: ab.bossName,
+      bossTitle: ab.bossTitle,
+      sceneUrl: ab.sceneUrl,
+      hp: ab.hp,
+      maxHp: ab.maxHp,
+      shield: ab.shield,
+      maxShield: ab.maxShield,
+      phaseIdx: ab.phaseIdx,
+      phaseName: phDef?.name || '',
+      weakRole: bDef?.weakRole || '',
+      round: ab.round,
+      turnEndsAt: ab.turnEndsAt,
+      buffNextTurnPct: ab.buffNextTurnPct,
+      immuneThisTurn: ab.immuneThisTurn,
+      submittedUids: Array.from(ab.submissions.keys()),
+      totalEligible: eligible,
+      lastResolved: ab.lastResolved,
+      nextIntent: phDef?.bossSkills?.[ab.round % (phDef?.bossSkills?.length || 1)]?.name || '準備發動談判攻勢',
+    };
   }
 
   const currentVote = room.votes[room.act]
@@ -443,11 +935,14 @@ function buildPublicRoomState(room) {
     actLockSeconds: room.actLockSeconds,
     lockRemainingMs,
     unlockedGates: Array.from(room.unlockedGates),
+    sealedZones: Array.from(room.sealedZones || []),
     solvedNodes: Array.from(room.solvedNodes),
     deliveredItems: Array.from(room.deliveredItems),
     teamInventory: Array.from(room.teamInventory || []),
     chargeProgress: room.chargeProgress,
     metrics: room.metrics,
+    activeCutscene: activeCutscenePublic,
+    activeBattle: activeBattlePublic,
     currentVote,
     ending: room.phase === 'ended' ? evaluateEnding({
       metrics: room.metrics,
@@ -472,7 +967,7 @@ function buildAdminRoster(room) {
       uid: p.uid,
       nickname: p.nickname,
       studentIdTail: maskStudentIdTail(p.studentId),
-      studentId: p.studentId, // 僅傳給 Host 側邊管理面板，Canvas 絕不繪製
+      studentId: p.studentId,
       role: p.role,
       status: p.frozenUntil > now ? 'frozen' : p.status,
       frozenRemainingSec: p.frozenUntil > now ? Math.ceil((p.frozenUntil - now) / 1000) : 0,
@@ -521,22 +1016,27 @@ function scheduleBroadcast(room) {
   }, 60);
 }
 
-function resetRoomForAct(room, nextAct) {
+function resetRoomForAct(room, nextAct, skipIntro = false) {
   const now = Date.now();
   room.act = nextAct;
   room.phase = 'playing';
   room.actStartedAt = now;
   room.actLockSeconds = ACTS[nextAct].minLockSeconds;
   room.unlockedGates.clear();
+  if (!room.sealedZones) room.sealedZones = new Set();
+  room.sealedZones.clear();
   room.solvedNodes.clear();
   room.deliveredItems.clear();
   room.chargeProgress = {};
+  room.activeCutscene = null;
+  room.activeBattle = null;
   for (const p of room.players.values()) {
     const sp = assignSpawn(room, nextAct);
     p.c = sp.c;
     p.r = sp.r;
     p.holdingItem = null;
     p.lastInteractAt = now;
+    p.battleUsedItems = new Set();
   }
   setStoryBeat(room, {
     badge: `ACT ${nextAct} 開幕`,
@@ -551,6 +1051,9 @@ function resetRoomForAct(room, nextAct) {
     subtitle: ACTS[nextAct].subtitle || '',
   });
   pushLog(room, `🎬 進入${ACTS[nextAct].title}（${ACTS[nextAct].years}）！`, 'act');
+  if (!skipIntro && ACTS[nextAct]?.introCutscene) {
+    startCutscene(room, ACTS[nextAct].introCutscene);
+  }
 }
 
 function startVoteForAct(room, opts = {}) {
@@ -774,6 +1277,7 @@ function performRelayDelivery(room, player, node) {
   if (node.requiresItems.every((it) => room.deliveredItems.has(it))) {
     room.solvedNodes.add(node.id);
     if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
+    if (node.sealsRoom) sealRoomAndEvacuate(room, node.sealsRoom);
     applyMetricsDelta(room, node.metricsDelta);
     if (!player.inventory) player.inventory = new Set(['turtleneck', 'idea_note']);
     player.inventory.add('apple2_manual');
@@ -794,6 +1298,9 @@ function performRelayDelivery(room, player, node) {
       subtitle: node.successLog,
     });
     pushLog(room, `🎉 ${node.successLog}`, 'act');
+    if (node.triggersCutscene) {
+      startCutscene(room, node.triggersCutscene);
+    }
   } else {
     setStoryBeat(room, {
       badge: `關鍵組件交付（${room.deliveredItems.size}/${node.requiresItems.length}）`,
@@ -812,6 +1319,10 @@ function handlePlayerInteract(room, player, ws) {
     sendJson(ws, { type: 'toast', tone: 'error', text: '你目前被主持人冷凍中，請稍候再互動。' });
     return;
   }
+  if (room.phase !== 'playing') {
+    sendJson(ws, { type: 'toast', tone: 'info', text: '🎬 劇情演出／談判對決或投票進行中，暫時無法與地圖物件互動！' });
+    return;
+  }
   player.lastActiveAt = now;
   player.lastInteractAt = now;
   if (player.status === 'sleeping') {
@@ -819,9 +1330,15 @@ function handlePlayerInteract(room, player, ws) {
   }
 
   const actDef = ACTS[room.act];
-  // 找玩家位置周圍距離 <= 1 的節點，並優先觸發距離最近者（同格優先，任務節點優先於純對話 NPC）
+  const walkable = getActWalkableSet(room.act, room.unlockedGates, room.sealedZones);
+  // 找玩家位置周圍距離 <= 1 的未封鎖節點；若是他職專屬支線則自動過濾（除非無人可見）
   const nearby = actDef.nodes
-    .filter((n) => Math.abs(n.c - player.c) <= 1 && Math.abs(n.r - player.r) <= 1)
+    .filter((n) => {
+      if (Math.abs(n.c - player.c) > 1 || Math.abs(n.r - player.r) > 1) return false;
+      if (!walkable.has(`${n.c},${n.r}`)) return false;
+      if (n.type === 'role_clue' && n.role !== player.role) return false;
+      return true;
+    })
     .sort((a, b) => {
       const da = Math.abs(a.c - player.c) + Math.abs(a.r - player.r);
       const db = Math.abs(b.c - player.c) + Math.abs(b.r - player.r);
@@ -836,7 +1353,6 @@ function handlePlayerInteract(room, player, ws) {
 
   const soloOrMissingRole = countActiveHumans(room) <= 1;
 
-  // 優先處理關鍵交互
   for (const node of nearby) {
     if (node.type === 'pickup') {
       if (room.solvedNodes.has(node.id) || room.deliveredItems.has(node.itemId)) {
@@ -883,7 +1399,7 @@ function handlePlayerInteract(room, player, ws) {
       }
       if (performRelayDelivery(room, player, node)) {
         sendJson(ws, { type: 'toast', tone: 'good', text: `已成功交付組件（${room.deliveredItems.size}/${node.requiresItems.length}）！` });
-        scheduleBroadcast(room);
+        broadcastRoom(room, true);
         return;
       } else {
         const missing = node.requiresItems.filter((it) => !room.deliveredItems.has(it));
@@ -894,6 +1410,40 @@ function handlePlayerInteract(room, player, ws) {
         });
         return;
       }
+    }
+
+    if (node.type === 'branch_door') {
+      if (room.solvedNodes.has(node.id)) {
+        sendJson(ws, { type: 'toast', tone: 'info', text: '分歧路線已拍板決定，請進入已開啟的展區！' });
+        return;
+      }
+      if (Array.isArray(node.requiresSolved) && node.requiresSolved.some((reqId) => !room.solvedNodes.has(reqId))) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '請先解開中央區域的前置主線寶箱，才能開啟雙分歧大門！' });
+        return;
+      }
+      for (const bd of actDef.nodes.filter((n) => n.type === 'branch_door')) {
+        room.solvedNodes.add(bd.id);
+      }
+      if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
+      if (node.sealsRoom) sealRoomAndEvacuate(room, node.sealsRoom);
+      applyMetricsDelta(room, node.metricsDelta);
+      setStoryBeat(room, {
+        badge: '單向分歧門鎖啟動！',
+        title: `${player.nickname} 選擇【${node.title}】`,
+        detail: `${node.hint}（另一側分支區域已永久封鎖，想體驗另一路線可讀檔回溯！）`,
+        actor: player.nickname,
+        speakerId: node.speakerId || '',
+      });
+      emitAutoSave(room, {
+        branchKey: `act${room.act}_branch_${node.id}`,
+        badge: `🌿 分歧路線｜自動存檔`,
+        title: `選擇路線：${node.title}`,
+        subtitle: node.hint,
+      });
+      pushLog(room, `🧭 ${player.nickname} 開啟【${node.title}】，互斥路線空間已封鎖！`, 'act');
+      sendJson(ws, { type: 'toast', tone: 'good', text: `已選擇並開啟：${node.title}！` });
+      broadcastRoom(room, true);
+      return;
     }
 
     if (node.type === 'trivia_chest') {
@@ -970,46 +1520,38 @@ function handlePlayerInteract(room, player, ws) {
 
     if (node.type === 'role_clue') {
       const ch = CHARACTERS[node.speakerId || ''] || null;
-      if (node.role === player.role) {
-        const firstTime = !player.achievements.has(node.achId);
-        player.achievements.add(node.achId);
-        if (!player.inventory) player.inventory = new Set(['turtleneck', 'idea_note']);
-        player.inventory.add('role_badge_card');
-        if (firstTime) {
-          applyMetricsDelta(room, { product: 2, survival: 2, team: 2 });
-          setStoryBeat(room, {
-            badge: '職能專屬支線達成',
-            title: node.title,
-            detail: node.story || '解鎖團隊關鍵職能覺醒成就！',
-            actor: player.nickname,
-            speakerId: node.speakerId || '',
-          });
-          pushLog(room, `⭐ ${player.nickname} 完成專屬支線【${node.title}】！`, 'good');
-        }
-        sendJson(ws, {
-          type: 'story_card',
-          title: node.title,
-          body: node.story,
-          badge: '個人專屬成就解鎖！',
-          speakerName: ch?.name || '',
-          speakerRole: ch?.roleTitle || '',
-          portraitUrl: ch?.portraitUrl || '',
-        });
-        scheduleBroadcast(room);
-        return;
-      } else {
-        const roleName = ROLES[node.role]?.name || node.role;
-        sendJson(ws, {
-          type: 'story_card',
-          title: node.title,
-          body: `${node.story}\n\n（這是【${roleName}】的專屬成就線索，單人測試可於下方切換職能來收集！）`,
-          badge: `${roleName} 專屬線索`,
-          speakerName: ch?.name || '',
-          speakerRole: ch?.roleTitle || '',
-          portraitUrl: ch?.portraitUrl || '',
-        });
-        return;
+      const firstTime = !player.achievements.has(node.achId);
+      player.achievements.add(node.achId);
+      room.solvedNodes.add(node.id);
+      if (!player.inventory) player.inventory = new Set(['turtleneck', 'idea_note']);
+      player.inventory.add('role_badge_card');
+      room.teamInventory?.add('role_badge_card');
+      if (node.rewardItem && ITEMS[node.rewardItem]) {
+        player.inventory.add(node.rewardItem);
+        room.teamInventory?.add(node.rewardItem);
       }
+      if (firstTime) {
+        applyMetricsDelta(room, { product: 2, survival: 2, team: 2 });
+        setStoryBeat(room, {
+          badge: '職能秘密支線達成（共同解鎖）',
+          title: node.title,
+          detail: node.story || '解鎖團隊關鍵職能覺醒成就！',
+          actor: player.nickname,
+          speakerId: node.speakerId || '',
+        });
+        pushLog(room, `⭐ ${player.nickname}（${ROLES[player.role]?.shortTag}）完成秘密支線【${node.title}】！`, 'good');
+      }
+      sendJson(ws, {
+        type: 'story_card',
+        title: node.title,
+        body: node.story,
+        badge: '個人專屬支線＆戰術道具入手！',
+        speakerName: ch?.name || '',
+        speakerRole: ch?.roleTitle || '',
+        portraitUrl: ch?.portraitUrl || '',
+      });
+      scheduleBroadcast(room);
+      return;
     }
 
     if (node.type === 'npc') {
@@ -1021,7 +1563,7 @@ function handlePlayerInteract(room, player, ws) {
         pushLog(room, `💬 ${player.nickname} 與【${ch?.name || node.title}】對話，取得關鍵企管洞察！`, 'good');
       }
       setStoryBeat(room, {
-        badge: firstTalk ? '人物互動・劇情觸發' : '人物對話回顧',
+        badge: firstTalk ? '人物對話・企管洞察' : '人物對話回顧',
         title: ch?.name || node.title,
         detail: node.story || node.hint,
         actor: player.nickname,
@@ -1047,15 +1589,21 @@ function handlePlayerInteract(room, player, ws) {
         sendJson(ws, {
           type: 'toast',
           tone: 'warn',
-          text: `階段時間鎖還有 ${Math.ceil(lockRem / 1000)} 秒才解開，先探索周圍寶箱與彩蛋吧！`,
+          text: `階段時間鎖還有 ${Math.ceil(lockRem / 1000)} 秒才解開，先探索周圍支線與寶箱吧！`,
         });
         return;
       }
       if (room.phase === 'playing') {
-        startVoteForAct(room);
-        broadcastRoom(room, true);
+        if (node.triggersCutscene && !room.solvedNodes.has(node.id)) {
+          room.solvedNodes.add(node.id);
+          startCutscene(room, node.triggersCutscene);
+          broadcastRoom(room, true);
+        } else {
+          startVoteForAct(room);
+          broadcastRoom(room, true);
+        }
       } else {
-        sendJson(ws, { type: 'toast', tone: 'info', text: '投票進行中或已完成！' });
+        sendJson(ws, { type: 'toast', tone: 'info', text: '對決或投票進行中！' });
       }
       return;
     }
@@ -1097,15 +1645,18 @@ function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
     if (!room.solvedNodes.has(node.id)) {
       room.solvedNodes.add(node.id);
       if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
+      if (node.sealsRoom) sealRoomAndEvacuate(room, node.sealsRoom);
       applyMetricsDelta(room, node.metricsDelta);
       const triviaRewards = {
         q_apple3: 'apple3_report',
+        q_mac_flag: 'distortion_badge',
         q_lisa_price: 'lisa_price_tag',
         q_pixar: 'pixar_reel',
         q_fy1997: 'ms_contract',
         q_g4cube: 'g4_cube_lens',
         q_ipod: 'ipod_wheel',
         q_appstore: 'iphone_prototype',
+        q_retail: 'iphone_prototype',
       };
       const rewardItemId = triviaRewards[trivia.id];
       if (!player.inventory) player.inventory = new Set(['turtleneck', 'idea_note']);
@@ -1123,7 +1674,6 @@ function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
         act: room.act,
         at: now,
       });
-      const ch = CHARACTERS[node.speakerId || ''] || null;
       setStoryBeat(room, {
         badge: node.unlocksGate ? '解答關鍵謎題・解鎖大門！' : '快問快答突破！',
         title: node.title,
@@ -1138,10 +1688,13 @@ function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
           branchKey: `act${room.act}_gate_${node.unlocksGate}`,
           badge: `ACT ${room.act} 關鍵大門開啟｜自動存檔`,
           title: `突破【${node.title}】`,
-          subtitle: '已解鎖新區域大門，可前往決策核心區！',
+          subtitle: '已解鎖新區域大門，可前往下一歷史時代！',
         });
       }
-      scheduleBroadcast(room);
+      if (node.triggersCutscene && room.phase === 'playing') {
+        startCutscene(room, node.triggersCutscene);
+      }
+      broadcastRoom(room, true);
     }
     const chRes = CHARACTERS[node.speakerId || ''] || null;
     sendJson(ws, {
@@ -1163,11 +1716,28 @@ function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
   }
 }
 
-// 伺服器背景 Tick：集氣光圈(5秒)、45秒 Zzz 睡眠、30秒持有關鍵道具自動釋放、投票倒數
+// 伺服器背景 Tick：劇場自動演進、談判戰回合結算、集氣光圈(5秒)、45秒睡眠、30秒持有釋放、投票倒數
 setInterval(() => {
   const now = Date.now();
   for (const room of rooms.values()) {
     let changed = false;
+
+    // 0a. 視覺小說劇場自動推進
+    if (room.phase === 'cutscene' && room.activeCutscene) {
+      const ac = room.activeCutscene;
+      if (ac.autoAdvanceAt > 0 && now >= ac.autoAdvanceAt) {
+        if (advanceCutscene(room, Boolean(ac.resolvedChoice))) {
+          broadcastRoom(room, true);
+          continue;
+        }
+      }
+    }
+
+    // 0b. 談判對戰 12 秒回合結算
+    if (room.phase === 'battle' && room.activeBattle && now >= room.activeBattle.turnEndsAt) {
+      resolveBattleRound(room);
+      continue;
+    }
 
     // 1. AFK 判定 & 道具釋放
     for (const p of room.players.values()) {
@@ -1213,7 +1783,12 @@ setInterval(() => {
           if (ms >= node.holdSeconds * 1000) {
             room.solvedNodes.add(node.id);
             if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
+            if (node.sealsRoom) sealRoomAndEvacuate(room, node.sealsRoom);
             applyMetricsDelta(room, node.metricsDelta);
+            if (node.id === 'a3_charge_keynote') {
+              room.teamInventory?.add('iphone_prototype');
+              for (const pl of room.players.values()) pl.inventory?.add('iphone_prototype');
+            }
             setStoryBeat(room, {
               badge: '多人集氣成功！',
               title: node.title || '全員信念共振達成',
@@ -1229,6 +1804,7 @@ setInterval(() => {
             });
             pushLog(room, `⚡ ${node.successLog}`, 'act');
             room.chargeProgress[node.id] = { ms: node.holdSeconds * 1000, holders, required, done: true };
+            if (node.triggersCutscene) startCutscene(room, node.triggersCutscene);
             changed = true;
           } else {
             room.chargeProgress[node.id] = { ms, holders, required, done: false };
@@ -1246,12 +1822,12 @@ setInterval(() => {
     const v = room.votes[room.act];
     if (v && v.active && now >= v.endsAt) {
       finalizeVote(room);
-      changed = false; // finalizeVote 已 broadcast
+      changed = false;
     }
 
-    // 4. 模擬隊友智慧協力 AI（主動拾取所屬職能道具、交付組裝檯、進集氣光圈站滿 5 秒）
+    // 4. 模擬隊友智慧協力 AI
     if (room.bots.size > 0 && room.phase === 'playing') {
-      const walkable = getActWalkableSet(room.act, room.unlockedGates);
+      const walkable = getActWalkableSet(room.act, room.unlockedGates, room.sealedZones);
       const actDef = ACTS[room.act];
       const relayNode = actDef.nodes.find((n) => n.type === 'relay' && !room.solvedNodes.has(n.id));
       const chargeNode = actDef.nodes.find((n) => n.type === 'charge_circle' && !room.solvedNodes.has(n.id));
@@ -1620,7 +2196,7 @@ wss.on('connection', (ws) => {
         }
         const uid = 'p_' + crypto.randomBytes(6).toString('hex');
         const spawn = assignSpawn(room, room.act);
-        const role = assignRole(room, msg.preferredRole);
+        const role = assignWeightedRole(room, msg._forceTestRole || null);
         player = {
           uid,
           studentId: idCheck.value,
@@ -1644,12 +2220,14 @@ wss.on('connection', (ws) => {
           achievements: new Set(),
           eggsFound: new Set(),
           inventory: new Set(['turtleneck', 'idea_note']),
+          battleUsedItems: new Set(),
           lastSticker: null,
+          activePose: null,
           isBot: false,
         };
         room.players.set(uid, player);
         room.studentIndex.set(idCheck.value, uid);
-        pushLog(room, `👋 ${player.nickname}（${ROLES[role].name}）加入了冒險！`, 'info');
+        pushLog(room, `👋 ${player.nickname} 抽中【${ROLES[role].name}】加入團隊！`, 'info');
       }
 
       ws.roomCode = room.code;
@@ -1668,11 +2246,20 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // 3. 玩家移動（每秒最多 2 次限速）
+    // 3. 玩家移動（每秒最多 2 次限速；劇場演出／對戰／投票期間強制鎖定移動）
     if (msg.type === 'player_move' && ws.uid && ws.roomCode) {
       const room = rooms.get(ws.roomCode);
       const player = room?.players.get(ws.uid);
       if (!room || !player) return;
+
+      if (room.phase === 'cutscene' || room.phase === 'battle' || room.phase === 'voting' || room.phase === 'act_complete' || room.phase === 'ended') {
+        sendJson(ws, {
+          type: 'toast',
+          tone: 'info',
+          text: '🎬 劇情演出／談判對戰或投票中，角色移動暫時鎖定！',
+        });
+        return;
+      }
 
       if (player.frozenUntil > now) {
         sendJson(ws, {
@@ -1701,7 +2288,7 @@ wss.on('connection', (ws) => {
 
       const nc = player.c + dc;
       const nr = player.r + dr;
-      const walkable = getActWalkableSet(room.act, room.unlockedGates);
+      const walkable = getActWalkableSet(room.act, room.unlockedGates, room.sealedZones);
       if (walkable.has(`${nc},${nr}`)) {
         player.moveTimestamps.push(now);
         player.c = nc;
@@ -1846,7 +2433,7 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // 6d. 學生從 RPG 道具欄使用／展示道具
+    // 6d. 學生從 RPG 道具欄使用／展示道具（對戰中自動轉化為實戰談判卡效果！）
     if (msg.type === 'player_use_item' && ws.uid && ws.roomCode) {
       const room = rooms.get(ws.roomCode);
       const player = room?.players.get(ws.uid);
@@ -1857,6 +2444,11 @@ wss.on('connection', (ws) => {
         return;
       }
       const itemId = String(msg.itemId || '');
+      if (room.phase === 'battle') {
+        handleBattleSubmission(room, player, 'item', itemId, ws);
+        return;
+      }
+
       const item = ITEMS[itemId];
       const owned = player.inventory?.has(itemId) || room.teamInventory?.has(itemId);
       if (!item || !owned) {
@@ -1872,6 +2464,18 @@ wss.on('connection', (ws) => {
       player.lastInteractAt = now;
       player.lastItemUseAt = now;
       if (player.status === 'sleeping') player.status = 'active';
+
+      if (!room.showcasedItems) room.showcasedItems = new Set();
+      let bonusText = '';
+      if (!room.showcasedItems.has(itemId) && item.battleEffect?.delta) {
+        room.showcasedItems.add(itemId);
+        const tiny = {};
+        if (item.battleEffect.delta.product) tiny.product = 1;
+        if (item.battleEffect.delta.survival) tiny.survival = 1;
+        if (item.battleEffect.delta.team) tiny.team = 1;
+        applyMetricsDelta(room, tiny);
+        bonusText = '（首度團隊解析＋1！）';
+      }
 
       player.lastSticker = {
         emoji: item.icon,
@@ -1893,8 +2497,57 @@ wss.on('connection', (ws) => {
         at: now,
       });
       if (room.chatMessages.length > 30) room.chatMessages.length = 30;
-      sendJson(ws, { type: 'toast', tone: 'good', text: `✨ 已在主舞台展示【${item.name}】！` });
+      const effHint = item.battleEffect?.label ? ` ｜談判戰效果：${item.battleEffect.label}` : '';
+      sendJson(ws, { type: 'toast', tone: 'good', text: `✨ 已展示【${item.name}】${bonusText}${effHint}` });
       scheduleBroadcast(room);
+      return;
+    }
+
+    // 6e. 學生手機點選角色大螢幕表演動作（立繪即時動作同步）
+    if (msg.type === 'player_action' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      if (player.frozenUntil > now) {
+        sendJson(ws, { type: 'toast', tone: 'error', text: '冷凍期間無法使用角色動作！' });
+        return;
+      }
+      if (now - (player.lastPoseAt || 0) < 1200) return;
+
+      const act = PLAYER_ACTIONS.find((a) => a.id === msg.actionId);
+      if (!act) return;
+      player.lastActiveAt = now;
+      player.lastInteractAt = now;
+      player.lastPoseAt = now;
+      if (player.status === 'sleeping') player.status = 'active';
+      player.activePose = { id: act.id, label: act.label, icon: act.icon, color: act.color, at: now };
+      player.lastSticker = {
+        emoji: act.icon,
+        iconUrl: '',
+        label: act.shout,
+        isItemEffect: false,
+        isPose: true,
+        at: now,
+      };
+      scheduleBroadcast(room);
+      return;
+    }
+
+    // 6f. 劇情劇場中的特定職能決定選擇
+    if (msg.type === 'cutscene_choice' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      handleCutsceneChoice(room, player, String(msg.choiceId || ''), ws);
+      return;
+    }
+
+    // 6g. 談判／糾紛對戰回合出招（職能戰術招式或道具）
+    if (msg.type === 'battle_action' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      handleBattleSubmission(room, player, String(msg.actionKind || 'skill'), String(msg.actionId || ''), ws);
       return;
     }
 
@@ -1905,22 +2558,40 @@ wss.on('connection', (ws) => {
       const action = msg.action;
 
       if (action === 'start_game') {
-        room.phase = 'playing';
-        room.actStartedAt = now;
-        setStoryBeat(room, {
-          badge: 'ACT 1 開幕',
-          title: '1976 年 Los Altos 車庫創業',
-          detail: '全班化身初代 Apple 團隊，尋找啟動藍圖與第一筆天使資金！',
-          speakerId: 'jobs_young',
-        });
-        emitAutoSave(room, {
-          branchKey: 'act1_start',
-          badge: 'ACT 1 起點｜自動存檔',
-          title: '第 1 幕起點｜1976 Los Altos 車庫',
-          subtitle: '車庫探索起點，尚未解開 Apple II 與研發室大門',
-        });
-        pushLog(room, '🎬 遊戲正式開始！歡迎來到 1976 年 Los Altos 車庫！', 'act');
+        resetRoomForAct(room, 1, Boolean(msg.skipIntro));
         broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'advance_cutscene') {
+        advanceCutscene(room, true, false);
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'skip_cutscene') {
+        advanceCutscene(room, true, true);
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'resolve_battle') {
+        resolveBattleRound(room, Boolean(msg.forceVictory));
+        return;
+      }
+
+      if (action === 'force_role' && msg.uid && ROLES[msg.role]) {
+        const p = room.players.get(msg.uid);
+        if (p) {
+          p.role = msg.role;
+          for (const client of wss.clients) {
+            if (client.uid === p.uid) {
+              sendJson(client, { type: 'role_switched', role: msg.role });
+            }
+          }
+          pushLog(room, `🪪 主持人調整 ${p.nickname} 的職位為【${ROLES[msg.role].name}】。`, 'info');
+          broadcastRoom(room, true);
+        }
         return;
       }
 
@@ -1998,23 +2669,27 @@ wss.on('connection', (ws) => {
       }
 
       if (action === 'reissue_key') {
-        // 補發鑰匙／強制解開目前所有門鎖與階段時間鎖
         room.actLockSeconds = 0;
         const actDef = ACTS[room.act];
         for (const gid of Object.keys(actDef.walkableDef.gates)) {
+          // 若是分支門只自動開北路或僅解主路以免與分支鎖定衝突，這裡保持強制全通供救援
           room.unlockedGates.add(gid);
         }
+        if (room.sealedZones) room.sealedZones.clear();
         for (const node of actDef.nodes) {
-          if (node.type === 'relay' || node.type === 'charge_circle') {
+          if (node.type === 'relay' || node.type === 'charge_circle' || node.type === 'branch_door') {
             room.solvedNodes.add(node.id);
           }
         }
-        pushLog(room, '🗝️ 主持人啟動緊急逃生鈕：已補發鑰匙並解開本幕所有通道與時間鎖！', 'act');
+        pushLog(room, '🗝️ 主持人啟動緊急逃生鈕：已補發鑰匙並解開本幕所有通道、分支與時間鎖！', 'act');
         broadcastRoom(room, true);
         return;
       }
 
       if (action === 'open_vote') {
+        room.activeCutscene = null;
+        room.activeBattle = null;
+        room.phase = 'playing';
         if (!startVoteForAct(room)) {
           if (room.votes[room.act]?.active) {
             finalizeVote(room);
@@ -2035,7 +2710,7 @@ wss.on('connection', (ws) => {
           finalizeVote(room);
         }
         if (room.act < 3) {
-          resetRoomForAct(room, room.act + 1);
+          resetRoomForAct(room, room.act + 1, Boolean(msg.skipIntro));
           broadcastRoom(room, true);
         } else {
           room.phase = 'ended';
@@ -2065,9 +2740,16 @@ wss.on('connection', (ws) => {
           '米奇', '波比', '小光', '雪莉', '阿豪', '米漿', '蘋果派', '老王',
           '皮克斯', '奈特', '庫克',
         ];
+        // 依照 40% 硬體 / 25% 設計 / 20% 商策 / 15% 營運 蘋果真實比例產生模擬隊友
+        const weightedCycle = [
+          'hardware', 'design', 'hardware', 'strategy', 'hardware',
+          'ops', 'design', 'hardware', 'strategy', 'hardware',
+          'design', 'hardware', 'ops', 'strategy', 'design',
+          'hardware', 'design', 'hardware', 'strategy', 'ops',
+        ];
         for (let i = 0; i < count; i++) {
           const uid = 'bot_' + crypto.randomBytes(4).toString('hex');
-          const role = ROLE_IDS[i % ROLE_IDS.length];
+          const role = weightedCycle[(room.bots.size + i) % weightedCycle.length];
           const sp = assignSpawn(room, room.act);
           const nick = sampleNames[(room.bots.size + i) % sampleNames.length];
           const sid = `SIM${String(1000 + room.players.size)}`;
@@ -2092,13 +2774,15 @@ wss.on('connection', (ws) => {
             achievements: new Set(),
             eggsFound: new Set(),
             inventory: new Set(['turtleneck', 'idea_note']),
+            battleUsedItems: new Set(),
             lastSticker: null,
+            activePose: null,
             isBot: true,
           };
           room.players.set(uid, bot);
           room.bots.add(uid);
         }
-        pushLog(room, `🤖 已加入 ${count} 位模擬同學進行教室演練！`, 'info');
+        pushLog(room, `🤖 已依蘋果職務比例（40/25/20/15）加入 ${count} 位模擬同學！`, 'info');
         broadcastRoom(room, true);
         return;
       }
@@ -2204,7 +2888,9 @@ wss.on('connection', (ws) => {
           p.achievements = new Set();
           p.eggsFound = new Set();
           p.inventory = new Set(['turtleneck', 'idea_note']);
+          p.battleUsedItems = new Set();
           p.lastSticker = null;
+          p.activePose = null;
           p.status = 'active';
           fresh.players.set(uid, p);
           fresh.studentIndex.set(p.studentId, uid);

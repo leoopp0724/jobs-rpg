@@ -48,8 +48,8 @@
         </div>
 
         <div class="field-group">
-          <label>選擇職能路線（或由系統自動分配）</label>
-          <div id="rolePicker" class="role-picker"></div>
+          <label>職務編制說明（進房依蘋果史實比例隨機盲抽配發）</label>
+          <div id="roleWeightInfo" class="role-weight-grid"></div>
         </div>
 
         <div id="joinError" class="toast-bar error" style="display:none;"></div>
@@ -66,6 +66,12 @@
           <span id="missionDir" class="mono" style="font-weight:900; white-space:nowrap;"></span>
         </div>
 
+        <!-- 劇情劇場鎖定／職能決策卡（僅 cutscene 期間出現） -->
+        <div id="cutscenePanel" class="cutscene-mobile-card" style="display:none;"></div>
+
+        <!-- 談判攻防戰術面板（僅 battle 期間出現） -->
+        <div id="battlePanel" class="battle-mobile-card" style="display:none;"></div>
+
         <!-- 投票卡片（僅投票期間展開） -->
         <div id="votePanel" class="vote-mobile-card" style="display:none;"></div>
 
@@ -78,7 +84,7 @@
         </div>
 
         <!-- 5×5 戰爭迷霧局部視野 -->
-        <div class="fog-card">
+        <div id="fogCard" class="fog-card">
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.8rem; font-weight:800;">
             <span id="actMiniLabel">第一幕｜5×5 局部視野</span>
             <span id="heldBadge" class="mono" style="color:var(--orange); display:inline-flex; align-items:center; gap:4px;"><img class="ui-icon-sm" src="/assets/icons/ui_backpack.png" alt="" /> 空手</span>
@@ -90,7 +96,7 @@
         </div>
 
         <!-- 十字方向鍵＋互動大鈕 -->
-        <div class="controls-row">
+        <div id="exploreControls" class="controls-row">
           <div class="dpad">
             <div></div>
             <button class="dpad-btn" data-dc="0" data-dr="-1" aria-label="上">▲</button>
@@ -107,6 +113,15 @@
             <img class="ui-icon-lg" src="/assets/icons/ui_interact.png" alt="" />
             <span>互動／調查</span>
           </button>
+        </div>
+
+        <!-- 角色大螢幕即時舞台動作 -->
+        <div id="actionCard" class="join-card" style="padding:10px 12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <strong style="font-size:0.86rem;">🎭 大螢幕即時角色動作</strong>
+            <span style="font-size:0.72rem; color:var(--ink-muted);">點擊後在大螢幕做出實體動作特效</span>
+          </div>
+          <div id="actionGrid" class="action-grid"></div>
         </div>
 
         <!-- RPG 道具欄（查看已收集史料並於舞台展示使用） -->

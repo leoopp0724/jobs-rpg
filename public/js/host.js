@@ -42,6 +42,10 @@ let lastActSeen = 1;
 let lastPhaseSeen = 'lobby';
 let lastBeatIdSeen = '';
 let lastChatIdSeen = '';
+let lastCutsceneKeySeen = '';
+let lastBattleResolveSeen = 0;
+let lastSealedCountSeen = 0;
+let lastPoseAtSeen = 0;
 let benchmarkTimer = null;
 let currentHostUser = null;
 let currentIdToken = '';
@@ -198,7 +202,15 @@ const client = new RealtimeClient({
         }
         if (latestState.phase !== lastPhaseSeen) {
           lastPhaseSeen = latestState.phase;
-          if (latestState.phase === 'voting') {
+          if (latestState.phase === 'cutscene') {
+            audio.playSfx('talk');
+            recorder.setPhaseHold(false, latestState.activeCutscene?.badge || '劇情劇場演出');
+            recorder.captureStoryBeat(6000, latestState.activeCutscene?.badge || '劇情對話');
+          } else if (latestState.phase === 'battle') {
+            audio.playSfx('battle');
+            recorder.setPhaseHold(false, latestState.activeBattle?.bossName || '談判攻防戰');
+            recorder.captureStoryBeat(6000, latestState.activeBattle?.bossName || '談判對戰開始');
+          } else if (latestState.phase === 'voting') {
             audio.playSfx('vote');
             recorder.setPhaseHold(true, '全班投票決策');
           } else if (latestState.phase === 'act_complete') {
@@ -216,6 +228,38 @@ const client = new RealtimeClient({
               }, 6500);
             }
           }
+        }
+
+        if (latestState.phase === 'cutscene' && latestState.activeCutscene) {
+          const cs = latestState.activeCutscene;
+          const csKey = `${cs.id}:${cs.stepIdx}:${cs.resolvedChoice?.id || ''}`;
+          if (csKey !== lastCutsceneKeySeen) {
+            lastCutsceneKeySeen = csKey;
+            audio.playSfx('talk');
+            if (recorder.recording) recorder.captureStoryBeat(4800, cs.badge || '劇情對白');
+          }
+        }
+
+        const bResAt = latestState.activeBattle?.lastResolved?.at || 0;
+        if (bResAt && bResAt !== lastBattleResolveSeen) {
+          lastBattleResolveSeen = bResAt;
+          audio.playSfx('hit');
+          if (recorder.recording) recorder.captureStoryBeat(5500, '談判攻防交鋒');
+        }
+
+        const sealedCnt = latestState.sealedZones?.length || 0;
+        if (sealedCnt > lastSealedCountSeen) {
+          audio.playSfx('seal');
+        }
+        lastSealedCountSeen = sealedCnt;
+
+        let newestPoseAt = lastPoseAtSeen;
+        for (const p of latestState.players || []) {
+          if (p.activePose?.at && p.activePose.at > newestPoseAt) newestPoseAt = p.activePose.at;
+        }
+        if (newestPoseAt > lastPoseAtSeen) {
+          lastPoseAtSeen = newestPoseAt;
+          audio.playSfx('pose');
         }
 
         if (isNewBeat) {
@@ -377,6 +421,10 @@ function updateAdminButtons() {
   btnLock.textContent = latestState.lockedJoin ? '🔓 開放進房' : '🔒 鎖定進房';
   const btnVote = document.getElementById('btnOpenVote');
   btnVote.textContent = latestState.phase === 'voting' ? '✅ 提前結算投票' : '🗳 開啟本幕投票';
+  const csWrap = document.getElementById('hostCutsceneControls');
+  if (csWrap) csWrap.style.display = latestState.phase === 'cutscene' ? 'grid' : 'none';
+  const btWrap = document.getElementById('hostBattleControls');
+  if (btWrap) btWrap.style.display = latestState.phase === 'battle' ? 'grid' : 'none';
   const endBanner = document.getElementById('endingSaveBanner');
   if (endBanner) {
     endBanner.style.display = latestState.phase === 'ended' ? 'flex' : 'none';
@@ -409,6 +457,10 @@ function renderRoster() {
       ? '💤 睡眠中'
       : p.connected ? '🟢 活躍' : '⚪ 離線';
 
+    const roleOpts = Object.values(ROLES)
+      .map((r) => `<option value="${r.id}" ${r.id === p.role ? 'selected' : ''}>${escapeHtml(r.shortTag)}</option>`)
+      .join('');
+
     const card = document.createElement('div');
     card.className = 'roster-card';
     card.innerHTML = `
@@ -423,6 +475,7 @@ function renderRoster() {
         <span class="status-tag">${statusText}</span>
       </div>
       <div class="roster-actions">
+        <select class="btn btn-sm" data-role-uid="${p.uid}" aria-label="指派職能" style="padding:3px 6px;">${roleOpts}</select>
         <button class="btn btn-sm" data-act="freeze" data-uid="${p.uid}">❄ 冷凍30s</button>
         <button class="btn btn-sm" data-act="rename" data-uid="${p.uid}">✏ 改名</button>
         <button class="btn btn-sm" data-act="kick" data-uid="${p.uid}">🚪 踢出</button>
@@ -451,6 +504,13 @@ document.getElementById('rosterList').addEventListener('click', (e) => {
   } else {
     sendAdmin(action, { uid });
   }
+});
+document.getElementById('rosterList').addEventListener('change', (e) => {
+  const sel = e.target.closest('select[data-role-uid]');
+  if (!sel) return;
+  const uid = sel.dataset.roleUid;
+  const role = sel.value;
+  if (uid && role) sendAdmin('force_role', { uid, role });
 });
 
 document.getElementById('btnStartAndRecord').addEventListener('click', async () => {
@@ -518,6 +578,10 @@ document.getElementById('btnOpenVote').addEventListener('click', () => {
   else sendAdmin('open_vote');
 });
 document.getElementById('btnNextAct').addEventListener('click', () => sendAdmin('next_act'));
+document.getElementById('btnCsNext')?.addEventListener('click', () => sendAdmin('advance_cutscene'));
+document.getElementById('btnCsSkip')?.addEventListener('click', () => sendAdmin('skip_cutscene'));
+document.getElementById('btnBattleResolve')?.addEventListener('click', () => sendAdmin('resolve_battle'));
+document.getElementById('btnBattleWin')?.addEventListener('click', () => sendAdmin('resolve_battle', { forceVictory: true }));
 document.getElementById('btnResetRoom').addEventListener('click', () => {
   if (confirm('確定要重開新的一局並回到第 1 幕嗎？')) sendAdmin('reset_room');
 });

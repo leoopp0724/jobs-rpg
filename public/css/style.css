@@ -1143,3 +1143,172 @@ body.mobile-page .vote-mobile-card {
     grid-template-columns: 1fr;
   }
 }
+
+.role-weight-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.role-weight-pill {
+  border: var(--border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cutscene-mobile-card {
+  background: linear-gradient(155deg, #1E2433 0%, #141822 100%);
+  color: #F6F1E7;
+  border: 2.5px solid var(--gold);
+  border-radius: 16px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 6px 18px rgba(15, 18, 25, 0.25);
+}
+
+.cutscene-choice-btn {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.08);
+  color: #F6F1E7;
+  font-weight: 700;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.cutscene-choice-btn.picked {
+  border-color: var(--gold);
+  background: rgba(244, 200, 76, 0.22);
+  color: var(--gold);
+}
+
+.battle-mobile-card {
+  background: linear-gradient(160deg, #1B1F2B 0%, #13161F 100%);
+  color: #F6F1E7;
+  border: 2.5px solid var(--red);
+  border-radius: 16px;
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.battle-hp-track {
+  width: 100%;
+  height: 14px;
+  border-radius: 7px;
+  background: #0D1017;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+
+.battle-hp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #D95446 0%, #F47742 100%);
+  transition: width 0.35s ease;
+}
+
+.battle-skill-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.battle-skill-btn {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 2px solid var(--gold);
+  background: rgba(244, 200, 76, 0.14);
+  color: #FFFFFF;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.battle-skill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.battle-item-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.battle-item-btn {
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.08);
+  color: #F6F1E7;
+  border-radius: 10px;
+  padding: 6px 9px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.battle-item-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.battle-item-btn img {
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 5px;
+  padding: 2px;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  color: var(--ink);
+  cursor: not-allowed;
+}
+
+.action-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 4px;
+}
+
+.action-pose-btn {
+  border: var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 7px 5px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--ink);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: transform 0.1s ease;
+}
+
+.action-pose-btn:active {
+  transform: scale(0.94);
+  background: var(--gold);
+}
+
+#hdrBadge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+
