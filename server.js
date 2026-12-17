@@ -161,7 +161,9 @@ function assignRole(room, preferredRole) {
 function buildPublicRoomState(room) {
   const now = Date.now();
   const actDef = ACTS[room.act];
-  const lockRemainingMs = Math.max(0, room.actStartedAt + room.actLockSeconds * 1000 - now);
+  const soloMode = countActiveHumans(room) <= 1;
+  const effectiveLockMs = soloMode ? Math.min(10_000, room.actLockSeconds * 1000) : room.actLockSeconds * 1000;
+  const lockRemainingMs = Math.max(0, room.actStartedAt + effectiveLockMs - now);
 
   const playersPublic = [];
   for (const p of room.players.values()) {
@@ -199,6 +201,7 @@ function buildPublicRoomState(room) {
   return {
     code: room.code,
     phase: room.phase,
+    soloMode,
     lockedJoin: room.lockedJoin,
     act: room.act,
     actStartedAt: room.actStartedAt,
@@ -431,6 +434,67 @@ function dropHeldItem(room, player, reasonText) {
   if (reasonText) pushLog(room, reasonText, 'warn');
 }
 
+function countActiveHumans(room) {
+  const now = Date.now();
+  let n = 0;
+  for (const p of room.players.values()) {
+    if (!p.isBot && p.connected && p.status !== 'sleeping' && p.frozenUntil <= now) {
+      n++;
+    }
+  }
+  return n;
+}
+
+function hasActiveRole(room, roleId) {
+  const now = Date.now();
+  for (const p of room.players.values()) {
+    if ((p.connected || p.isBot) && p.status !== 'sleeping' && p.frozenUntil <= now && p.role === roleId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findNextStepBFS(walkable, startC, startR, goalC, goalR, stopDist = 0) {
+  if (Math.abs(startC - goalC) <= stopDist && Math.abs(startR - goalR) <= stopDist) {
+    return null;
+  }
+  const startKey = `${startC},${startR}`;
+  const visited = new Set([startKey]);
+  const queue = [{ c: startC, r: startR, firstStep: null }];
+  while (queue.length > 0) {
+    const cur = queue.shift();
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nc = cur.c + dc;
+      const nr = cur.r + dr;
+      const key = `${nc},${nr}`;
+      if (!walkable.has(key) || visited.has(key)) continue;
+      visited.add(key);
+      const step = cur.firstStep || { dc, dr };
+      if (Math.abs(nc - goalC) <= stopDist && Math.abs(nr - goalR) <= stopDist) {
+        return step;
+      }
+      queue.push({ c: nc, r: nr, firstStep: step });
+    }
+  }
+  return null;
+}
+
+function performRelayDelivery(room, player, node) {
+  if (!player.holdingItem || !node.requiresItems.includes(player.holdingItem)) return false;
+  const delivered = player.holdingItem;
+  player.holdingItem = null;
+  room.deliveredItems.add(delivered);
+  pushLog(room, `🧩 ${player.nickname} 交付了關鍵組件！(${room.deliveredItems.size}/${node.requiresItems.length})`, 'good');
+  if (node.requiresItems.every((it) => room.deliveredItems.has(it))) {
+    room.solvedNodes.add(node.id);
+    if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
+    applyMetricsDelta(room, node.metricsDelta);
+    pushLog(room, `🎉 ${node.successLog}`, 'act');
+  }
+  return true;
+}
+
 function handlePlayerInteract(room, player, ws) {
   const now = Date.now();
   if (player.frozenUntil > now) {
@@ -454,13 +518,17 @@ function handlePlayerInteract(room, player, ws) {
     return;
   }
 
+  const soloOrMissingRole = countActiveHumans(room) <= 1;
+
   // 優先處理關鍵交互
   for (const node of nearby) {
     if (node.type === 'pickup') {
       if (room.solvedNodes.has(node.id) || room.deliveredItems.has(node.itemId)) {
         continue;
       }
-      if (node.requiredRole && player.role !== node.requiredRole) {
+      const roleMatch = !node.requiredRole || player.role === node.requiredRole;
+      const canProxy = soloOrMissingRole || !hasActiveRole(room, node.requiredRole);
+      if (!roleMatch && !canProxy) {
         const reqName = ROLES[node.requiredRole]?.name || node.requiredRole;
         sendJson(ws, {
           type: 'toast',
@@ -470,13 +538,14 @@ function handlePlayerInteract(room, player, ws) {
         return;
       }
       if (player.holdingItem) {
-        sendJson(ws, { type: 'toast', tone: 'warn', text: '你手上已經拿著一個關鍵道具了，請先去交付！' });
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '你手上已經拿著一個關鍵道具了，請先帶往中央組裝檯！' });
         return;
       }
       player.holdingItem = node.itemId;
       room.solvedNodes.add(node.id);
-      pushLog(room, `🔑 ${player.nickname} 拾取了【${node.itemLabel}】！`, 'good');
-      sendJson(ws, { type: 'toast', tone: 'good', text: `已取得「${node.itemLabel}」！快帶往中央組裝檯！` });
+      const proxyNote = roleMatch ? '' : '（單人／補位支援）';
+      pushLog(room, `🔑 ${player.nickname} 拾取了【${node.itemLabel}】${proxyNote}！`, 'good');
+      sendJson(ws, { type: 'toast', tone: 'good', text: `已取得「${node.itemLabel}」${proxyNote}！快帶往中央組裝檯！` });
       scheduleBroadcast(room);
       return;
     }
@@ -486,17 +555,8 @@ function handlePlayerInteract(room, player, ws) {
         sendJson(ws, { type: 'toast', tone: 'info', text: '組裝檯已完成，前往下一區大門吧！' });
         return;
       }
-      if (player.holdingItem && node.requiresItems.includes(player.holdingItem)) {
-        const delivered = player.holdingItem;
-        player.holdingItem = null;
-        room.deliveredItems.add(delivered);
-        pushLog(room, `🧩 ${player.nickname} 交付了關鍵組件！(${room.deliveredItems.size}/${node.requiresItems.length})`, 'good');
-        if (node.requiresItems.every((it) => room.deliveredItems.has(it))) {
-          room.solvedNodes.add(node.id);
-          if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
-          applyMetricsDelta(room, node.metricsDelta);
-          pushLog(room, `🎉 ${node.successLog}`, 'act');
-        }
+      if (performRelayDelivery(room, player, node)) {
+        sendJson(ws, { type: 'toast', tone: 'good', text: `已成功交付組件（${room.deliveredItems.size}/${node.requiresItems.length}）！` });
         scheduleBroadcast(room);
         return;
       } else {
@@ -586,7 +646,7 @@ function handlePlayerInteract(room, player, ws) {
         sendJson(ws, {
           type: 'story_card',
           title: node.title,
-          body: `${node.story}\n\n（這是【${roleName}】的專屬成就線索，記得提醒該職能的同學過來收集！）`,
+          body: `${node.story}\n\n（這是【${roleName}】的專屬成就線索，單人測試可於下方切換職能來收集！）`,
           badge: `${roleName} 專屬線索`,
         });
         return;
@@ -594,7 +654,8 @@ function handlePlayerInteract(room, player, ws) {
     }
 
     if (node.type === 'act_portal') {
-      const lockRem = room.actStartedAt + room.actLockSeconds * 1000 - now;
+      const effectiveLockMs = soloOrMissingRole ? Math.min(10_000, room.actLockSeconds * 1000) : room.actLockSeconds * 1000;
+      const lockRem = room.actStartedAt + effectiveLockMs - now;
       if (lockRem > 0) {
         sendJson(ws, {
           type: 'toast',
@@ -754,27 +815,119 @@ setInterval(() => {
       changed = false; // finalizeVote 已 broadcast
     }
 
-    // 4. 模擬機器人漫遊（若 Host 啟用模擬）
+    // 4. 模擬隊友智慧協力 AI（主動拾取所屬職能道具、交付組裝檯、進集氣光圈站滿 5 秒）
     if (room.bots.size > 0 && room.phase === 'playing') {
       const walkable = getActWalkableSet(room.act, room.unlockedGates);
       const actDef = ACTS[room.act];
+      const relayNode = actDef.nodes.find((n) => n.type === 'relay' && !room.solvedNodes.has(n.id));
       const chargeNode = actDef.nodes.find((n) => n.type === 'charge_circle' && !room.solvedNodes.has(n.id));
+      const unsolvedPickups = actDef.nodes.filter(
+        (n) => n.type === 'pickup' && !room.solvedNodes.has(n.id) && !room.deliveredItems.has(n.itemId)
+      );
+
+      const activeBots = [];
       for (const uid of room.bots) {
-        const bot = room.players.get(uid);
-        if (!bot || bot.status === 'sleeping' || bot.frozenUntil > now) continue;
-        if (Math.random() < 0.35) {
-          const dirs = [
-            [1, 0], [-1, 0], [0, 1], [0, -1],
-          ];
-          let chosen;
-          if (chargeNode && Math.random() < 0.55) {
-            // 部分機器人會朝集氣光圈走，方便展示集氣效果
-            const dc = Math.sign(chargeNode.c - bot.c);
-            const dr = Math.sign(chargeNode.r - bot.r);
-            chosen = Math.random() < 0.5 && dc !== 0 ? [dc, 0] : [0, dr];
-          } else {
-            chosen = dirs[Math.floor(Math.random() * dirs.length)];
+        const b = room.players.get(uid);
+        if (b && b.status !== 'sleeping' && b.frozenUntil <= now) activeBots.push(b);
+      }
+
+      // 分配拾取任務給符合職能的機器人（每個未解道具指派 1 名）
+      const botTarget = new Map();
+      const busyUids = new Set();
+
+      for (const b of activeBots) {
+        if (b.holdingItem && relayNode) {
+          botTarget.set(b.uid, { kind: 'deliver', node: relayNode });
+          busyUids.add(b.uid);
+        }
+      }
+      for (const pNode of unsolvedPickups) {
+        const helper =
+          activeBots.find((b) => !busyUids.has(b.uid) && b.role === pNode.requiredRole) ||
+          activeBots.find((b) => !busyUids.has(b.uid));
+        if (helper) {
+          botTarget.set(helper.uid, { kind: 'pickup', node: pNode });
+          busyUids.add(helper.uid);
+        }
+      }
+      if (chargeNode) {
+        // 指派最多 requiredCount 名空閒機器人前往集氣光圈並穩穩站著直到集氣完成
+        let assignedCharge = 0;
+        for (const b of activeBots) {
+          if (busyUids.has(b.uid)) continue;
+          if (assignedCharge >= chargeNode.requiredCount) break;
+          botTarget.set(b.uid, { kind: 'charge', node: chargeNode });
+          busyUids.add(b.uid);
+          assignedCharge++;
+        }
+      }
+
+      for (const bot of activeBots) {
+        const task = botTarget.get(bot.uid);
+        if (task) {
+          if (Math.random() > 0.65) continue; // 保持自然移動節奏（約每秒 1.5 步）
+          if (task.kind === 'pickup') {
+            const n = task.node;
+            if (Math.abs(bot.c - n.c) <= 1 && Math.abs(bot.r - n.r) <= 1) {
+              if (!room.solvedNodes.has(n.id) && !bot.holdingItem) {
+                bot.holdingItem = n.itemId;
+                room.solvedNodes.add(n.id);
+                bot.lastActiveAt = now;
+                bot.lastInteractAt = now;
+                pushLog(room, `🤖 ${bot.nickname} 協助拾取了【${n.itemLabel}】，正前往組裝檯！`, 'good');
+                changed = true;
+              }
+            } else {
+              const step = findNextStepBFS(walkable, bot.c, bot.r, n.c, n.r, 1);
+              if (step) {
+                bot.c += step.dc;
+                bot.r += step.dr;
+                bot.lastActiveAt = now;
+                bot.lastMoveAt = now;
+                changed = true;
+              }
+            }
+          } else if (task.kind === 'deliver') {
+            const n = task.node;
+            if (Math.abs(bot.c - n.c) <= 1 && Math.abs(bot.r - n.r) <= 1) {
+              if (performRelayDelivery(room, bot, n)) {
+                bot.lastActiveAt = now;
+                bot.lastInteractAt = now;
+                changed = true;
+              }
+            } else {
+              const step = findNextStepBFS(walkable, bot.c, bot.r, n.c, n.r, 1);
+              if (step) {
+                bot.c += step.dc;
+                bot.r += step.dr;
+                bot.lastActiveAt = now;
+                bot.lastMoveAt = now;
+                changed = true;
+              }
+            }
+          } else if (task.kind === 'charge') {
+            const n = task.node;
+            if (Math.abs(bot.c - n.c) <= n.radius && Math.abs(bot.r - n.r) <= n.radius) {
+              // 已經站在光圈內，維持活躍並站好不動直到 5 秒集氣完成！
+              bot.lastActiveAt = now;
+            } else {
+              const step = findNextStepBFS(walkable, bot.c, bot.r, n.c, n.r, n.radius);
+              if (step) {
+                bot.c += step.dc;
+                bot.r += step.dr;
+                bot.lastActiveAt = now;
+                bot.lastMoveAt = now;
+                changed = true;
+              }
+            }
           }
+          continue;
+        }
+
+        // 其餘空閒機器人溫和漫遊
+        if (Math.random() < 0.25) {
+          const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+          const chosen = dirs[Math.floor(Math.random() * dirs.length)];
           const nc = bot.c + chosen[0];
           const nr = bot.r + chosen[1];
           if (walkable.has(`${nc},${nr}`)) {
@@ -1159,6 +1312,24 @@ wss.on('connection', (ws) => {
       }
       sendJson(ws, { type: 'vote_ack', option: opt });
       checkVoteEarlyFinish(room);
+      scheduleBroadcast(room);
+      return;
+    }
+
+    // 6b. 單人試玩模式切換職能（全班多人時鎖定各自職能）
+    if (msg.type === 'player_switch_role' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      if (countActiveHumans(room) > 1) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '全班多人進行中，請與對應職能的同學協力合作！' });
+        return;
+      }
+      const nextRole = String(msg.role || '');
+      if (!ROLES[nextRole]) return;
+      player.role = nextRole;
+      player.lastActiveAt = now;
+      sendJson(ws, { type: 'role_switched', role: nextRole });
       scheduleBroadcast(room);
       return;
     }

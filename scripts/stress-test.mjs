@@ -215,7 +215,46 @@ async function run() {
     try { b.ws.close(); } catch {}
   }
   hostWs.close();
-  console.log('🎉 全部 40 人壓力測試與安全驗證完美通過！');
+
+  // 9. 驗證單人＋智慧模擬隊友自動協力解開第 1 幕接力門鎖 ＋ 單人切換職能
+  const soloRoom = `SL${Date.now().toString(36).slice(-5).toUpperCase()}`;
+  const soloHost = await connectWs();
+  const sReadyP = waitForMsg(soloHost, (m) => m.type === 'host_ready');
+  soloHost.send(JSON.stringify({ type: 'host_connect', roomCode: soloRoom }));
+  await sReadyP;
+
+  const soloPlayer = await connectWs();
+  const sJoinedP = waitForMsg(soloPlayer, (m) => m.type === 'joined');
+  soloPlayer.send(JSON.stringify({
+    type: 'player_join',
+    roomCode: soloRoom,
+    studentId: 'B11208888',
+    nickname: '單人測',
+    deviceToken: 'dev_solo_test',
+    preferredRole: 'design',
+  }));
+  const sJoined = await sJoinedP;
+  assert.equal(sJoined.state.soloMode, true);
+
+  const switchedP = waitForMsg(soloPlayer, (m) => m.type === 'role_switched');
+  soloPlayer.send(JSON.stringify({ type: 'player_switch_role', role: 'ops' }));
+  const switched = await switchedP;
+  assert.equal(switched.role, 'ops');
+  console.log('✅ 單人試玩模式切換職能驗證通過');
+
+  soloHost.send(JSON.stringify({ type: 'admin_action', action: 'spawn_bots', count: 8 }));
+  soloHost.send(JSON.stringify({ type: 'admin_action', action: 'start_game' }));
+  const gate1Unlocked = await waitForMsg(
+    soloHost,
+    (m) => m.type === 'state' && (m.state.unlockedGates || []).includes('gate1'),
+    10000
+  );
+  assert.ok(gate1Unlocked.state.unlockedGates.includes('gate1'));
+  console.log('✅ 智慧模擬隊友自動拾取電路板＋訂單並解鎖第一幕大門驗證通過');
+
+  soloPlayer.close();
+  soloHost.close();
+  console.log('🎉 全部 40 人壓力測試、智慧隊友協力與單人模式驗證完美通過！');
 }
 
 run().catch((err) => {

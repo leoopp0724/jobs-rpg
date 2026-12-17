@@ -58,9 +58,21 @@
       <!-- 2. 遊戲操作主畫面 -->
       <section id="playSection" style="display:none; flex-direction:column; gap:10px;">
         <div id="toastBar" class="toast-bar">請看大螢幕！使用下方方向鍵移動並按下「互動」調查發光物件。</div>
+        <div id="missionGuide" class="toast-bar warn" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <span id="missionText">🎯 正在追蹤本幕主線目標…</span>
+          <span id="missionDir" class="mono" style="font-weight:900; white-space:nowrap;"></span>
+        </div>
 
         <!-- 投票卡片（僅投票期間展開） -->
         <div id="votePanel" class="vote-mobile-card" style="display:none;"></div>
+
+        <!-- 單人／補位模式職能切換（僅剩 1 位真人時自動出現，方便測試全部支線） -->
+        <div id="soloRoleBar" class="join-card" style="display:none; padding:9px 11px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span style="font-size:0.78rem; font-weight:800;">🧪 單人試玩模式｜可隨時切換職能：</span>
+            <div id="soloRoleBtns" style="display:flex; gap:5px; flex-wrap:wrap;"></div>
+          </div>
+        </div>
 
         <!-- 5×5 戰爭迷霧局部視野 -->
         <div class="fog-card">

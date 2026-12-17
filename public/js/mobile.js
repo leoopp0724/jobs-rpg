@@ -208,10 +208,136 @@ function handleServerMessage(msg) {
     return;
   }
 
+  if (msg.type === 'role_switched') {
+    myRole = msg.role;
+    const role = ROLES[myRole] || ROLES.hardware;
+    const nick = localStorage.getItem('jobs_rpg_last_nick') || '探險者';
+    document.getElementById('hdrTitle').textContent = `${nick}（${role.name}）`;
+    document.getElementById('hdrSub').textContent = `房間 ${latestState?.code || 'JOBS01'} · ${role.archetype}`;
+    document.getElementById('hdrBadge').textContent = role.shortTag;
+    document.getElementById('hdrBadge').style.background = role.color;
+    showToast(`已切換職能為【${role.name}】！`, 'good');
+    return;
+  }
+
   if (msg.type === 'vote_ack') {
     myPickedVote = msg.option;
     renderVotePanel();
     showToast(`已送出選擇：選項 ${msg.option}`, 'good');
+  }
+}
+
+function directionArrow(dc, dr) {
+  if (Math.abs(dc) <= 1 && Math.abs(dr) <= 1) return '✋ 就在身邊';
+  const v = dr < 0 ? '上' : dr > 0 ? '下' : '';
+  const h = dc < 0 ? '左' : dc > 0 ? '右' : '';
+  const arrows = {
+    上: '⬆', 下: '⬇', 左: '⬅', 右: '➡',
+    左上: '↖', 右上: '↗', 左下: '↙', 右下: '↘',
+  };
+  const label = v + h;
+  return `${arrows[label] || '🧭'} 往${label} (${Math.abs(dc) + Math.abs(dr)}步)`;
+}
+
+function renderMissionCompass(me) {
+  const textEl = document.getElementById('missionText');
+  const dirEl = document.getElementById('missionDir');
+  if (!textEl || !dirEl) return;
+
+  if (latestState.phase === 'lobby') {
+    textEl.textContent = '⏳ 等待大螢幕主持人按下「開始遊戲並自動錄影」…';
+    dirEl.textContent = '';
+    return;
+  }
+  if (latestState.phase === 'voting') {
+    textEl.textContent = '🗳️ 全班投票進行中！請在下方選擇 A 或 B';
+    dirEl.textContent = '';
+    return;
+  }
+  if (latestState.phase === 'act_complete') {
+    textEl.textContent = `✅ 第 ${latestState.act} 幕完成！請在電腦右側點「⏭ 下一幕＋分段存檔」`;
+    dirEl.textContent = '';
+    return;
+  }
+  if (latestState.phase === 'ended') {
+    textEl.textContent = `🏁 結局達成：${latestState.ending?.title || '探索完成'}`;
+    dirEl.textContent = '';
+    return;
+  }
+
+  const actDef = ACTS[latestState.act];
+  const solved = new Set(latestState.solvedNodes || []);
+  const unlocked = new Set(latestState.unlockedGates || []);
+
+  // 找下一個主線目標
+  let targetNode = null;
+  let customMsg = '';
+
+  if (me.holdingItem) {
+    targetNode = actDef.nodes.find((n) => n.type === 'relay' && !solved.has(n.id));
+    if (targetNode) customMsg = `🎯 把道具交給「${targetNode.title}」`;
+  }
+  if (!targetNode) {
+    // 若有未開鎖的門，優先找能解鎖該門的機關（接力、寶箱、集氣光圈）
+    const pick = actDef.nodes.find(
+      (n) => n.type === 'pickup' && !solved.has(n.id) && !(latestState.deliveredItems || []).includes(n.itemId)
+    );
+    const relay = actDef.nodes.find((n) => n.type === 'relay' && !solved.has(n.id));
+    const gateChest = actDef.nodes.find((n) => n.type === 'trivia_chest' && n.unlocksGate && !unlocked.has(n.unlocksGate));
+    const charge = actDef.nodes.find((n) => n.type === 'charge_circle' && !solved.has(n.id));
+    const portal = actDef.nodes.find((n) => n.type === 'act_portal');
+
+    if (pick && (!pick.requiredRole || pick.requiredRole === me.role || latestState.soloMode)) {
+      targetNode = pick;
+      customMsg = `🎯 拾取「${pick.itemLabel}」`;
+    } else if (relay && (latestState.deliveredItems || []).length > 0) {
+      targetNode = relay;
+      customMsg = `🎯 等待／協助組裝檯`;
+    } else if (gateChest && (unlocked.has('gate1') || latestState.act !== 1)) {
+      targetNode = gateChest;
+      customMsg = `🎯 開啟「${gateChest.title}」解鎖大門`;
+    } else if (charge) {
+      targetNode = charge;
+      customMsg = `⚡ 站進「${charge.title}」5秒集氣`;
+    } else if (portal) {
+      targetNode = portal;
+      customMsg = `🗳️ 前往「${portal.title}」觸發本幕投票`;
+    }
+  }
+
+  if (targetNode) {
+    textEl.textContent = customMsg;
+    dirEl.textContent = directionArrow(targetNode.c - me.c, targetNode.r - me.r);
+  } else {
+    textEl.textContent = '🧭 自由探索寶箱與隱藏彩蛋！';
+    dirEl.textContent = '';
+  }
+}
+
+function renderSoloRoleBar(me) {
+  const bar = document.getElementById('soloRoleBar');
+  const box = document.getElementById('soloRoleBtns');
+  if (!bar || !box) return;
+  if (!latestState.soloMode) {
+    bar.style.display = 'none';
+    return;
+  }
+  bar.style.display = 'block';
+  box.innerHTML = '';
+  for (const role of Object.values(ROLES)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-sm';
+    btn.style.borderColor = role.color;
+    if (me.role === role.id) {
+      btn.style.background = role.color;
+      btn.style.color = '#FFFFFF';
+    }
+    btn.textContent = `${role.icon} ${role.shortTag}`;
+    btn.addEventListener('click', () => {
+      client?.send({ type: 'player_switch_role', role: role.id });
+    });
+    box.appendChild(btn);
   }
 }
 
@@ -229,6 +355,8 @@ function renderAll() {
   const heldBadge = document.getElementById('heldBadge');
   heldBadge.textContent = me.holdingItem ? `🔑 持有：${me.holdingItem}` : '🎒 空手';
 
+  renderMissionCompass(me);
+  renderSoloRoleBar(me);
   renderFogGrid(me);
   renderVotePanel();
   renderAchievements(me);
