@@ -1,0 +1,315 @@
+// 自動錄影引擎（首選：Canvas captureStream + Web Audio 混音；備選：getDisplayMedia({ preferCurrentTab: true })）
+// 具備：動態格式偵測(優先 mp4 其次 webm)、720p 20fps 1.5Mbps 降規穩態、分幕自動分段下載、IndexedDB 防當機暫存
+
+const DB_NAME = 'jobs_rpg_rec_db';
+const STORE_NAME = 'chunks';
+
+function openRecDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        const st = db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
+        st.createIndex('bySegment', ['sessionId', 'segmentIndex'], { unique: false });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbPutChunk(record) {
+  const db = await openRecDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).add(record);
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
+async function idbGetAllChunks() {
+  const db = await openRecDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).getAll();
+    req.onsuccess = () => { db.close(); resolve(req.result || []); };
+    req.onerror = () => { db.close(); reject(req.error); };
+  });
+}
+
+async function idbDeleteSegment(sessionId, segmentIndex) {
+  const db = await openRecDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.openCursor();
+    req.onsuccess = (e) => {
+      const cursor = e.target.result;
+      if (!cursor) return;
+      const val = cursor.value;
+      if (val.sessionId === sessionId && val.segmentIndex === segmentIndex) {
+        cursor.delete();
+      }
+      cursor.continue();
+    };
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
+async function idbClearAll() {
+  const db = await openRecDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).clear();
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
+export function pickSupportedMimeType() {
+  if (typeof MediaRecorder === 'undefined') return { mimeType: '', ext: 'webm' };
+  const candidates = [
+    { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
+    { mimeType: 'video/mp4;codecs=avc1,mp4a', ext: 'mp4' },
+    { mimeType: 'video/mp4', ext: 'mp4' },
+    { mimeType: 'video/webm;codecs=vp9,opus', ext: 'webm' },
+    { mimeType: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+    { mimeType: 'video/webm', ext: 'webm' },
+  ];
+  for (const c of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(c.mimeType)) return c;
+    } catch {
+      // ignore
+    }
+  }
+  return { mimeType: '', ext: 'webm' };
+}
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.style.display = 'none';
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+    a.remove();
+  }, 4000);
+}
+
+export class StageRecorder {
+  constructor(canvas, audioEngine, onStatus) {
+    this.canvas = canvas;
+    this.audioEngine = audioEngine;
+    this.onStatus = onStatus || (() => {});
+    this.recorder = null;
+    this.stream = null;
+    this.displayStream = null;
+    this.mode = 'canvas'; // 'canvas' | 'tab'
+    this.sessionId = 'rec_' + Date.now();
+    this.segmentIndex = 1;
+    this.segmentLabel = '第1幕';
+    this.chunks = [];
+    this.bytesRecorded = 0;
+    this.startedAt = 0;
+    this.recording = false;
+    this.format = pickSupportedMimeType();
+    this.pendingRotate = null;
+  }
+
+  emitStatus(extra = {}) {
+    this.onStatus({
+      recording: this.recording,
+      mode: this.mode,
+      mimeType: this.format.mimeType || 'default',
+      ext: this.format.ext,
+      segmentIndex: this.segmentIndex,
+      segmentLabel: this.segmentLabel,
+      bytesRecorded: this.bytesRecorded,
+      elapsedSec: this.recording ? Math.floor((Date.now() - this.startedAt) / 1000) : 0,
+      ...extra,
+    });
+  }
+
+  async checkRecoverableData() {
+    try {
+      const all = await idbGetAllChunks();
+      if (!all.length) return null;
+      const totalBytes = all.reduce((s, r) => s + (r.blob?.size || 0), 0);
+      return { count: all.length, totalBytes, firstSession: all[0].sessionId };
+    } catch {
+      return null;
+    }
+  }
+
+  async recoverAndDownload() {
+    const all = await idbGetAllChunks();
+    if (!all.length) return 0;
+    // 依 segmentIndex 分組下載
+    const groups = new Map();
+    for (const row of all) {
+      const key = `${row.sessionId}_${row.segmentIndex}`;
+      if (!groups.has(key)) groups.set(key, { rows: [], ext: row.ext || 'webm', label: row.label || `分段${row.segmentIndex}`, mimeType: row.mimeType || 'video/webm' });
+      groups.get(key).rows.push(row.blob);
+    }
+    let exported = 0;
+    for (const [, g] of groups) {
+      const blob = new Blob(g.rows, { type: g.mimeType });
+      triggerDownload(blob, `JobsRPG_搶救回存_${g.label}.${g.ext}`);
+      exported++;
+    }
+    await idbClearAll();
+    return exported;
+  }
+
+  async clearRecoveryCache() {
+    await idbClearAll();
+  }
+
+  async startCanvasRecording(segmentLabel = '第1幕') {
+    if (this.recording) return true;
+    if (typeof this.canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+      this.emitStatus({ error: '目前瀏覽器不支援 Canvas 自動錄影，請改用 Chromium（Chrome / Edge）或備選分頁錄影。' });
+      return false;
+    }
+
+    this.mode = 'canvas';
+    this.sessionId = 'rec_' + Date.now();
+    this.segmentIndex = 1;
+    this.segmentLabel = segmentLabel;
+    this.startedAt = Date.now();
+    this.bytesRecorded = 0;
+    this.format = pickSupportedMimeType();
+
+    // 720p @ 20fps (specs: 15-24fps)
+    const videoStream = this.canvas.captureStream(20);
+    const tracks = [...videoStream.getVideoTracks()];
+    const audioStream = this.audioEngine?.getRecordStream();
+    if (audioStream) {
+      tracks.push(...audioStream.getAudioTracks());
+    }
+    this.stream = new MediaStream(tracks);
+    return this._startSegmentRecorder();
+  }
+
+  async startTabFallbackRecording(segmentLabel = '第1幕') {
+    if (this.recording) return true;
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      this.emitStatus({ error: '此瀏覽器不支援 getDisplayMedia 分頁錄影。' });
+      return false;
+    }
+    try {
+      this.displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 20 } },
+        audio: true,
+        preferCurrentTab: true,
+      });
+    } catch (err) {
+      this.emitStatus({ error: '未取得分頁錄影授權：' + (err.message || '已取消') });
+      return false;
+    }
+    this.mode = 'tab';
+    this.sessionId = 'tab_' + Date.now();
+    this.segmentIndex = 1;
+    this.segmentLabel = segmentLabel;
+    this.startedAt = Date.now();
+    this.bytesRecorded = 0;
+    this.format = pickSupportedMimeType();
+    this.stream = this.displayStream;
+    return this._startSegmentRecorder();
+  }
+
+  _startSegmentRecorder() {
+    this.chunks = [];
+    const options = {
+      videoBitsPerSecond: 1_500_000, // 1.5 Mbps (specs: 1.2~1.8 Mbps)
+      audioBitsPerSecond: 96_000,
+    };
+    if (this.format.mimeType) options.mimeType = this.format.mimeType;
+
+    try {
+      this.recorder = new MediaRecorder(this.stream, options);
+    } catch {
+      this.recorder = new MediaRecorder(this.stream);
+    }
+
+    const segIdx = this.segmentIndex;
+    const segLabel = this.segmentLabel;
+    const sessId = this.sessionId;
+    const mimeType = this.recorder.mimeType || this.format.mimeType || 'video/webm';
+    const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+    this.format.ext = ext;
+
+    this.recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) {
+        this.chunks.push(e.data);
+        this.bytesRecorded += e.data.size;
+        idbPutChunk({
+          sessionId: sessId,
+          segmentIndex: segIdx,
+          label: segLabel,
+          mimeType,
+          ext,
+          blob: e.data,
+          at: Date.now(),
+        }).catch(() => {});
+        this.emitStatus();
+      }
+    };
+
+    this.recorder.onstop = async () => {
+      const blob = new Blob(this.chunks, { type: mimeType });
+      this.chunks = [];
+      if (blob.size > 0) {
+        const stamp = new Date().toISOString().slice(11, 19).replace(/:/g, '');
+        triggerDownload(blob, `JobsRPG_${segLabel}_${stamp}.${ext}`);
+        await idbDeleteSegment(sessId, segIdx).catch(() => {});
+      }
+      if (this.pendingRotate) {
+        const nextLabel = this.pendingRotate;
+        this.pendingRotate = null;
+        this.segmentIndex += 1;
+        this.segmentLabel = nextLabel;
+        this._startSegmentRecorder();
+      } else {
+        this.recording = false;
+        if (this.displayStream) {
+          this.displayStream.getTracks().forEach((t) => t.stop());
+          this.displayStream = null;
+        }
+        this.emitStatus();
+      }
+    };
+
+    this.recorder.start(3000); // 每 3 秒寫入一段進 IndexedDB，防止當機遺失
+    this.recording = true;
+    this.emitStatus();
+    return true;
+  }
+
+  // 分幕自動分段存檔並無縫開啟下一段
+  rotateSegment(nextLabel) {
+    if (!this.recording || !this.recorder) return;
+    if (this.recorder.state === 'recording') {
+      this.pendingRotate = nextLabel;
+      this.recorder.stop();
+    }
+  }
+
+  stopAndExport() {
+    if (!this.recording || !this.recorder) return;
+    this.pendingRotate = null;
+    if (this.recorder.state === 'recording') {
+      this.recorder.stop();
+    } else {
+      this.recording = false;
+      this.emitStatus();
+    }
+  }
+}

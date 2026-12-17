@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>賈伯斯互動 RPG 報告｜大螢幕主舞台 Host</title>
+  <meta name="description" content="STEVE JOBS: THE INNOVATION PARADOX — 企業管理個案報告第一組多人互動 RPG 投影主舞台與自動錄影系統" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23F6F1E7' stroke='%23202326' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='16' fill='%23F47742' stroke='%23202326' stroke-width='4'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div class="host-shell">
+    <!-- 頂部控制列（在 Canvas 之外，絕不入鏡） -->
+    <header class="host-topbar">
+      <div class="brand-group">
+        <h1>賈伯斯互動 RPG 主舞台</h1>
+        <span id="roomPill" class="room-pill">ROOM: JOBS01</span>
+        <span id="connPill" class="room-pill">連線中…</span>
+        <div id="recBadge" class="rec-badge">
+          <span class="rec-dot"></span>
+          <span id="recText">未錄影（就緒）</span>
+        </div>
+      </div>
+
+      <div class="toolbar-actions">
+        <button id="btnStartAndRecord" class="btn btn-primary">🎬 開始遊戲並自動錄影</button>
+        <button id="btnTabFallback" class="btn">🖥 備選：分頁錄影</button>
+        <button id="btnExportStop" class="btn" disabled>💾 停止並下載錄影</button>
+        <button id="btnFullscreen" class="btn">⛶ 全螢幕投影</button>
+        <button id="btnCopyUrl" class="btn">📱 複製手機進房網址</button>
+        <button id="btnMuteSpeakers" class="btn">🔊 音效：開</button>
+        <button id="btnToggleSidebar" class="btn btn-blue">⚙ 隱形控制面板</button>
+      </div>
+    </header>
+
+    <!-- IndexedDB 異常中斷自動搶救提示條 -->
+    <div id="recoveryBanner" class="recovery-banner" style="display: none;">
+      <span id="recoveryText">💾 偵測到上次未匯出的錄影暫存檔！</span>
+      <div style="display:flex; gap:8px;">
+        <button id="btnRecoverDownload" class="btn btn-primary btn-sm">一鍵搶救下載</button>
+        <button id="btnRecoverClear" class="btn btn-sm">清除暫存</button>
+      </div>
+    </div>
+
+    <main id="hostWorkspace" class="host-workspace">
+      <!-- 單一 1280×720 Canvas 主舞台（自動錄影唯一畫面來源） -->
+      <section class="stage-wrap">
+        <canvas id="stageCanvas" width="1280" height="720"></canvas>
+        <div class="stage-caption">
+          <span id="stageHint">提示：錄影只會擷取上方 1280×720 畫布與內建混音，右側管理面板不會入鏡。</span>
+          <span class="mono" id="recFormatInfo">格式偵測中…</span>
+        </div>
+      </section>
+
+      <!-- 主持人隱形控制面板（Canvas 外，絕不被錄進影片） -->
+      <aside id="adminSidebar" class="admin-sidebar">
+        <div class="admin-notice">
+          <strong>🛡 隱形主持控制台（絕不入鏡）</strong><br />
+          此面板不會出現在 Canvas 錄影畫面中。完整學號僅供您在此核對與除名，絕不顯示於大螢幕或影片。
+        </div>
+
+        <div class="panel-section">
+          <h2>🎬 流程推進與救場逃生鈕</h2>
+          <div class="btn-grid">
+            <button id="btnLockJoin" class="btn btn-sm">🔒 鎖定進房</button>
+            <button id="btnReissueKey" class="btn btn-sm btn-sage">🗝 補發鑰匙／解門</button>
+            <button id="btnOpenVote" class="btn btn-sm btn-blue">🗳 開啟／結算投票</button>
+            <button id="btnNextAct" class="btn btn-sm btn-primary">⏭ 下一幕＋分段存檔</button>
+            <button id="btnResetRoom" class="btn btn-sm">🔄 重開新局</button>
+            <button id="btnRecBenchmark" class="btn btn-sm">🧪 錄影壓力測試</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <h2>🤖 教室多人壓測與預演模擬</h2>
+          <div class="btn-grid">
+            <button id="btnSpawn8" class="btn btn-sm">+8 位模擬同學</button>
+            <button id="btnSpawn30" class="btn btn-sm">+30 位壓測人數</button>
+          </div>
+          <button id="btnClearBots" class="btn btn-sm">🧹 清除模擬同學</button>
+        </div>
+
+        <div class="panel-section">
+          <h2>👥 學生名單與防惡搞管理（<span id="rosterCount">0</span>）</h2>
+          <input id="rosterSearch" class="input-text" type="search" placeholder="搜尋 4 字暱稱或學號…" />
+          <div id="rosterList" class="roster-list"></div>
+        </div>
+
+        <div class="panel-section">
+          <h2>☁️ 雲端設定（純靜態 Firebase 選用）</h2>
+          <button id="btnFbConfig" class="btn btn-sm">設定 Firebase RTDB JSON</button>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Firebase 選用設定彈窗 -->
+  <div id="fbModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2 style="margin:0;">設定 Firebase RTDB（純靜態部署選用）</h2>
+      <p style="margin:0; font-size:0.85rem; color:var(--ink-muted);">
+        若您正在使用本機或 Render/Cloud Run 伺服器，無須填寫即可直接連線。若部署於純靜態空間（Vercel/GitHub Pages），請貼上 Firebase config JSON：
+      </p>
+      <textarea id="fbJsonInput" rows="7" class="input-text mono" placeholder='{"apiKey":"...","databaseURL":"https://...-default-rtdb.firebasedatabase.app","projectId":"..."}'></textarea>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button id="btnFbCancel" class="btn">關閉</button>
+        <button id="btnFbSave" class="btn btn-primary">儲存並套用</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/js/firebase-config.js"></script>
+  <script type="module" src="/js/host.js"></script>
+</body>
+</html>

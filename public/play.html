@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>賈伯斯互動 RPG｜手機探索控制器</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23F6F1E7' stroke='%23202326' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='16' fill='%23438CC8' stroke='%23202326' stroke-width='4'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div class="mobile-shell">
+    <header class="mobile-header">
+      <div class="mobile-header-title">
+        <strong id="hdrTitle">賈伯斯互動 RPG</strong>
+        <span id="hdrSub">5×5 戰爭迷霧探索控制器</span>
+      </div>
+      <span id="hdrBadge" class="room-pill" style="background:#31353A;color:#F4C84C;border-color:#F4C84C;">未進房</span>
+    </header>
+
+    <main class="mobile-body">
+      <!-- 1. 進房表單 -->
+      <section id="joinSection" class="join-card">
+        <div>
+          <h2 style="margin:0 0 4px; font-size:1.15rem;">掃碼進房｜隱私與角色設定</h2>
+          <p style="margin:0; font-size:0.82rem; color:var(--ink-muted);">
+            免安裝任何 App！請對照大螢幕輸入房間代碼、學號與短暱稱。
+          </p>
+        </div>
+
+        <div class="field-group">
+          <label for="inRoom">房間代碼</label>
+          <input id="inRoom" class="input-text mono" value="JOBS01" maxlength="8" autocomplete="off" />
+        </div>
+
+        <div class="field-group">
+          <label for="inStudentId">學號（僅供後台核對與防冒用）</label>
+          <input id="inStudentId" class="input-text mono" placeholder="例如：B11204001" maxlength="16" autocomplete="off" />
+          <span class="field-hint">🛡 完整學號絕不會出現在大螢幕與結算錄影影片中；同一個學號綁定本台手機，禁止重複登入。</span>
+        </div>
+
+        <div class="field-group">
+          <label for="inNickname">短暱稱（最多 4 個中文字）<span id="nickCounter" class="mono">0/4</span></label>
+          <input id="inNickname" class="input-text" placeholder="例如：小蘋果" maxlength="8" autocomplete="off" />
+          <span class="field-hint">大螢幕僅顯示此短暱稱與職能色環（內建字詞過濾）。</span>
+        </div>
+
+        <div class="field-group">
+          <label>選擇職能路線（或由系統自動分配）</label>
+          <div id="rolePicker" class="role-picker"></div>
+        </div>
+
+        <div id="joinError" class="toast-bar error" style="display:none;"></div>
+        <button id="btnJoin" class="btn btn-primary" style="justify-content:center; padding:12px; font-size:1rem;">
+          🚀 進入 1976 矽谷探險
+        </button>
+      </section>
+
+      <!-- 2. 遊戲操作主畫面 -->
+      <section id="playSection" style="display:none; flex-direction:column; gap:10px;">
+        <div id="toastBar" class="toast-bar">請看大螢幕！使用下方方向鍵移動並按下「互動」調查發光物件。</div>
+
+        <!-- 投票卡片（僅投票期間展開） -->
+        <div id="votePanel" class="vote-mobile-card" style="display:none;"></div>
+
+        <!-- 5×5 戰爭迷霧局部視野 -->
+        <div class="fog-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.8rem; font-weight:800;">
+            <span id="actMiniLabel">第一幕｜5×5 局部視野</span>
+            <span id="heldBadge" class="mono" style="color:var(--orange);">🎒 空手</span>
+          </div>
+          <div id="fogGrid" class="fog-grid"></div>
+          <div id="nearbyHint" style="font-size:0.78rem; color:var(--ink-muted); text-align:center;">
+            提示：只能看見周圍 2 格；全班位置與地圖請抬頭看大螢幕！
+          </div>
+        </div>
+
+        <!-- 十字方向鍵＋互動大鈕 -->
+        <div class="controls-row">
+          <div class="dpad">
+            <div></div>
+            <button class="dpad-btn" data-dc="0" data-dr="-1" aria-label="上">▲</button>
+            <div></div>
+            <button class="dpad-btn" data-dc="-1" data-dr="0" aria-label="左">◀</button>
+            <button class="dpad-btn" id="btnCenterWake" data-dc="0" data-dr="0" style="font-size:0.75rem;">定位</button>
+            <button class="dpad-btn" data-dc="1" data-dr="0" aria-label="右">▶</button>
+            <div></div>
+            <button class="dpad-btn" data-dc="0" data-dr="1" aria-label="下">▼</button>
+            <div></div>
+          </div>
+
+          <button id="btnInteract" class="interact-btn">
+            <span style="font-size:1.5rem;">✋</span>
+            <span>互動／調查</span>
+          </button>
+        </div>
+
+        <!-- 個人職能支線小成就（2 個） -->
+        <div class="join-card" style="padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:0.9rem;">⭐ 我的職能個人支線成就</strong>
+            <span id="achProgress" class="mono" style="font-size:0.8rem; font-weight:800;">0/2</span>
+          </div>
+          <div id="achList" class="ach-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 5~10 秒快問快答彈窗 -->
+  <div id="triviaModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong id="triviaTitle" style="font-size:0.95rem; color:var(--orange);">📦 快問快答阻力</strong>
+        <span id="triviaTimer" class="room-pill" style="background:#FEEAE7;color:#B42318;">10s</span>
+      </div>
+      <p id="triviaQuestion" style="margin:0; font-size:0.98rem; font-weight:700; line-height:1.5;"></p>
+      <div id="triviaOptions" style="display:flex; flex-direction:column; gap:8px;"></div>
+    </div>
+  </div>
+
+  <!-- 史料與彩蛋閱讀彈窗 -->
+  <div id="storyModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <span id="storyBadge" class="room-pill" style="align-self:flex-start; background:var(--gold);">彩蛋發現</span>
+      <h3 id="storyTitle" style="margin:0; font-size:1.1rem;"></h3>
+      <p id="storyBody" style="margin:0; font-size:0.92rem; line-height:1.6; white-space:pre-line;"></p>
+      <button id="btnStoryClose" class="btn btn-primary" style="justify-content:center;">收下線索並繼續探索</button>
+    </div>
+  </div>
+
+  <script src="/js/firebase-config.js"></script>
+  <script type="module" src="/js/mobile.js"></script>
+</body>
+</html>

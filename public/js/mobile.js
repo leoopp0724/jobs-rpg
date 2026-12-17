@@ -1,0 +1,448 @@
+import { GRID, ROLES, ACTS } from './game-data.js';
+import { sanitizeNickname, splitGraphemes } from './profanity.js';
+import { RealtimeClient } from './transport.js';
+
+const params = new URLSearchParams(location.search);
+const inRoom = document.getElementById('inRoom');
+if (params.get('room')) {
+  inRoom.value = params.get('room').toUpperCase();
+}
+
+// 裝置綁定 Token（絕不靠 IP，用於防止同一個學號被不同手機重複冒用）
+function getOrCreateDeviceToken() {
+  let token = localStorage.getItem('jobs_rpg_device_token');
+  if (!token) {
+    token = (crypto.randomUUID ? crypto.randomUUID() : 'dev_' + Math.random().toString(36).slice(2) + Date.now());
+    localStorage.setItem('jobs_rpg_device_token', token);
+  }
+  return token;
+}
+
+const deviceToken = getOrCreateDeviceToken();
+let selectedRole = '';
+let client = null;
+let myUid = null;
+let myRole = null;
+let latestState = null;
+let myPickedVote = null;
+let triviaTimerId = null;
+
+// 記憶上次進房資訊方便斷線自動填回
+inRoom.value = localStorage.getItem('jobs_rpg_last_room') || inRoom.value;
+document.getElementById('inStudentId').value = localStorage.getItem('jobs_rpg_last_sid') || '';
+document.getElementById('inNickname').value = localStorage.getItem('jobs_rpg_last_nick') || '';
+
+// 渲染職能選擇器
+const rolePicker = document.getElementById('rolePicker');
+for (const role of Object.values(ROLES)) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'role-option';
+  btn.dataset.role = role.id;
+  btn.innerHTML = `
+    <div style="display:flex;align-items:center;gap:6px;">
+      <span class="role-dot" style="background:${role.color};"></span>
+      <strong style="font-size:0.86rem;">${role.icon} ${role.name}</strong>
+    </div>
+    <span style="font-size:0.74rem;color:var(--ink-muted);">${role.archetype}</span>
+  `;
+  btn.addEventListener('click', () => {
+    const already = btn.classList.contains('selected');
+    document.querySelectorAll('.role-option').forEach((el) => el.classList.remove('selected'));
+    if (!already) {
+      btn.classList.add('selected');
+      selectedRole = role.id;
+    } else {
+      selectedRole = '';
+    }
+  });
+  rolePicker.appendChild(btn);
+}
+
+// 即時字數計數
+const inNickname = document.getElementById('inNickname');
+const nickCounter = document.getElementById('nickCounter');
+function updateNickCounter() {
+  const len = splitGraphemes(inNickname.value).length;
+  nickCounter.textContent = `${len}/4`;
+  nickCounter.style.color = len > 4 ? 'var(--red)' : 'inherit';
+}
+inNickname.addEventListener('input', updateNickCounter);
+updateNickCounter();
+
+function showJoinError(msg) {
+  const el = document.getElementById('joinError');
+  el.textContent = msg;
+  el.style.display = 'block';
+}
+
+function showToast(text, tone = 'info') {
+  const bar = document.getElementById('toastBar');
+  bar.className = `toast-bar ${tone}`;
+  bar.textContent = text;
+}
+
+document.getElementById('btnJoin').addEventListener('click', () => {
+  document.getElementById('joinError').style.display = 'none';
+  const roomCode = (inRoom.value || 'JOBS01').trim().toUpperCase();
+  const studentId = document.getElementById('inStudentId').value.trim();
+  const nickCheck = sanitizeNickname(inNickname.value);
+  if (!studentId) {
+    showJoinError('請輸入學號（僅存後台防冒用，不會公開顯示）');
+    return;
+  }
+  if (!nickCheck.ok) {
+    showJoinError(nickCheck.reason);
+    return;
+  }
+
+  localStorage.setItem('jobs_rpg_last_room', roomCode);
+  localStorage.setItem('jobs_rpg_last_sid', studentId);
+  localStorage.setItem('jobs_rpg_last_nick', nickCheck.value);
+
+  if (client) client.close();
+  client = new RealtimeClient({
+    role: 'player',
+    roomCode,
+    onStatus: ({ state }) => {
+      if (state === 'connected') {
+        client.send({
+          type: 'player_join',
+          roomCode,
+          studentId,
+          nickname: nickCheck.value,
+          deviceToken,
+          preferredRole: selectedRole,
+        });
+      }
+    },
+    onMessage: handleServerMessage,
+  });
+  client.connect();
+});
+
+function handleServerMessage(msg) {
+  if (msg.type === 'join_error') {
+    showJoinError(msg.reason);
+    return;
+  }
+
+  if (msg.type === 'joined') {
+    myUid = msg.uid;
+    myRole = msg.role;
+    latestState = msg.state;
+    document.getElementById('joinSection').style.display = 'none';
+    document.getElementById('playSection').style.display = 'flex';
+    const role = ROLES[myRole] || ROLES.hardware;
+    document.getElementById('hdrTitle').textContent = `${msg.nickname}（${role.name}）`;
+    document.getElementById('hdrSub').textContent = `房間 ${msg.roomCode} · ${role.archetype}`;
+    document.getElementById('hdrBadge').textContent = role.shortTag;
+    document.getElementById('hdrBadge').style.background = role.color;
+    document.getElementById('hdrBadge').style.color = '#FFFFFF';
+    renderAll();
+    return;
+  }
+
+  if (msg.type === 'state') {
+    const prevAct = latestState?.act;
+    latestState = msg.state;
+    if (prevAct && prevAct !== latestState.act) {
+      myPickedVote = null;
+      showToast(`🎬 已進入第 ${latestState.act} 幕！繼續探索新地圖吧！`, 'good');
+    }
+    renderAll();
+    return;
+  }
+
+  if (msg.type === 'toast') {
+    showToast(msg.text, msg.tone || 'info');
+    return;
+  }
+
+  if (msg.type === 'rate_limited') {
+    showToast(msg.text, 'warn');
+    return;
+  }
+
+  if (msg.type === 'bump_wall') {
+    showToast('前方是牆壁或尚未解鎖的門鎖！', 'warn');
+    return;
+  }
+
+  if (msg.type === 'renamed') {
+    const role = ROLES[myRole] || ROLES.hardware;
+    document.getElementById('hdrTitle').textContent = `${msg.nickname}（${role.name}）`;
+    showToast(`主持人已將你的暱稱調整為「${msg.nickname}」`, 'warn');
+    return;
+  }
+
+  if (msg.type === 'kicked') {
+    alert(msg.reason || '你已被移出房間');
+    location.reload();
+    return;
+  }
+
+  if (msg.type === 'trivia_prompt') {
+    openTriviaModal(msg);
+    return;
+  }
+
+  if (msg.type === 'trivia_result') {
+    closeTriviaModal();
+    showToast(msg.message, msg.correct ? 'good' : 'error');
+    return;
+  }
+
+  if (msg.type === 'story_card') {
+    document.getElementById('storyBadge').textContent = msg.badge || '線索發現';
+    document.getElementById('storyTitle').textContent = msg.title;
+    document.getElementById('storyBody').textContent = msg.body;
+    document.getElementById('storyModal').classList.remove('hidden');
+    return;
+  }
+
+  if (msg.type === 'vote_ack') {
+    myPickedVote = msg.option;
+    renderVotePanel();
+    showToast(`已送出選擇：選項 ${msg.option}`, 'good');
+  }
+}
+
+function renderAll() {
+  if (!latestState || !myUid) return;
+  const me = latestState.players?.find((p) => p.uid === myUid);
+  if (!me) return;
+
+  if (me.status === 'frozen') {
+    showToast('🧊 你目前被主持人冷凍 30 秒，請稍候再操作。', 'error');
+  } else if (me.status === 'sleeping') {
+    showToast('💤 超過 45 秒未操作已進入省電睡眠（不計入投票），按任意方向鍵立即喚醒！', 'warn');
+  }
+
+  const heldBadge = document.getElementById('heldBadge');
+  heldBadge.textContent = me.holdingItem ? `🔑 持有：${me.holdingItem}` : '🎒 空手';
+
+  renderFogGrid(me);
+  renderVotePanel();
+  renderAchievements(me);
+}
+
+// 渲染 5×5 戰爭迷霧局部視野（玩家居中）
+function renderFogGrid(me) {
+  const actDef = ACTS[latestState.act];
+  document.getElementById('actMiniLabel').textContent = `${actDef.code}｜5×5 局部視野 (${me.c},${me.r})`;
+
+  const unlocked = new Set(latestState.unlockedGates || []);
+  const solved = new Set(latestState.solvedNodes || []);
+  const walkable = new Set(actDef.walkableDef.base);
+  const lockedGateCells = new Set();
+
+  for (const [gid, cells] of Object.entries(actDef.walkableDef.gates)) {
+    if (unlocked.has(gid)) {
+      for (const k of cells) walkable.add(k);
+    } else {
+      for (const k of cells) lockedGateCells.add(k);
+    }
+  }
+
+  const fogGrid = document.getElementById('fogGrid');
+  fogGrid.innerHTML = '';
+
+  let nearbyNodeDesc = '';
+  for (let dr = -2; dr <= 2; dr++) {
+    for (let dc = -2; dc <= 2; dc++) {
+      const c = me.c + dc;
+      const r = me.r + dr;
+      const dist = Math.max(Math.abs(dc), Math.abs(dr));
+      const key = `${c},${r}`;
+
+      const cell = document.createElement('div');
+      cell.className = 'fog-cell';
+      if (dist === 2) cell.classList.add('fog-outer');
+
+      if (c < 0 || c >= GRID.COLS || r < 0 || r >= GRID.ROWS) {
+        cell.classList.add('void');
+        cell.textContent = '·';
+        fogGrid.appendChild(cell);
+        continue;
+      }
+
+      const isLocked = lockedGateCells.has(key);
+      const isWalk = walkable.has(key);
+
+      if (isLocked) {
+        cell.classList.add('locked-gate');
+        cell.textContent = '🔒';
+      } else if (!isWalk) {
+        cell.classList.add('wall');
+      }
+
+      // 節點圖示
+      const node = actDef.nodes.find((n) => n.c === c && n.r === r);
+      if (node) {
+        const isDone = solved.has(node.id);
+        cell.textContent = isDone && node.type !== 'act_portal' ? '✓' : node.icon;
+        if (Math.abs(dc) <= 1 && Math.abs(dr) <= 1 && !nearbyNodeDesc) {
+          nearbyNodeDesc = `${node.icon} ${node.title}：${node.hint || ''}`;
+        }
+      }
+
+      // 其他同學（僅顯色點與人數）
+      const othersHere = (latestState.players || []).filter(
+        (p) => p.uid !== myUid && p.c === c && p.r === r
+      );
+
+      if (dc === 0 && dr === 0) {
+        cell.classList.add('is-me');
+        const role = ROLES[me.role] || ROLES.hardware;
+        cell.style.borderColor = role.color;
+        cell.innerHTML = `<span style="color:${role.color};font-weight:900;">${role.icon}</span>` +
+          (node ? `<span class="cell-badge">${node.icon}</span>` : '');
+      } else if (othersHere.length > 0) {
+        const dot = document.createElement('span');
+        dot.className = 'cell-badge';
+        dot.textContent = othersHere.length > 1 ? `${othersHere.length}人` : othersHere[0].nickname;
+        cell.appendChild(dot);
+      }
+
+      // 支援點擊相鄰 1 格直接移動
+      if (Math.abs(dc) + Math.abs(dr) === 1) {
+        cell.style.cursor = 'pointer';
+        cell.addEventListener('click', () => sendMove(dc, dr));
+      }
+
+      fogGrid.appendChild(cell);
+    }
+  }
+
+  document.getElementById('nearbyHint').textContent =
+    nearbyNodeDesc || '提示：只能看見周圍 2 格；全班位置與機關請抬頭看大螢幕！';
+}
+
+function renderVotePanel() {
+  const panel = document.getElementById('votePanel');
+  const v = latestState?.currentVote;
+  if (latestState?.phase !== 'voting' || !v || !v.active) {
+    panel.style.display = 'none';
+    return;
+  }
+  panel.style.display = 'flex';
+  const remSec = Math.max(0, Math.ceil((v.endsAt - Date.now()) / 1000));
+  panel.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong style="color:var(--red);font-size:0.86rem;">🗳️ ${v.title}</strong>
+      <span class="mono" style="font-size:0.8rem;font-weight:800;">${remSec}s</span>
+    </div>
+    <p style="margin:0;font-size:0.84rem;line-height:1.45;">${v.prompt}</p>
+  `;
+  for (const opt of v.options) {
+    const b = document.createElement('button');
+    b.className = 'vote-opt-btn' + (myPickedVote === opt.id ? ' picked' : '');
+    b.textContent = opt.label;
+    b.addEventListener('click', () => {
+      client?.send({ type: 'player_vote', option: opt.id });
+    });
+    panel.appendChild(b);
+  }
+}
+
+function renderAchievements(me) {
+  const role = ROLES[me.role] || ROLES.hardware;
+  const doneSet = new Set(me.achievements || []);
+  const list = document.getElementById('achList');
+  document.getElementById('achProgress').textContent = `${doneSet.size}/${role.achievements.length}`;
+  list.innerHTML = '';
+  for (const ach of role.achievements) {
+    const done = doneSet.has(ach.id);
+    const div = document.createElement('div');
+    div.className = 'ach-item' + (done ? ' done' : '');
+    div.innerHTML = `
+      <strong>${done ? '✅' : '⬜'} ${ach.title}</strong>
+      <div style="color:var(--ink-muted);margin-top:2px;">${ach.desc}</div>
+    `;
+    list.appendChild(div);
+  }
+}
+
+function openTriviaModal(msg) {
+  clearInterval(triviaTimerId);
+  const modal = document.getElementById('triviaModal');
+  document.getElementById('triviaTitle').textContent = `📦 ${msg.title}`;
+  document.getElementById('triviaQuestion').textContent = msg.trivia.question;
+  const optBox = document.getElementById('triviaOptions');
+  optBox.innerHTML = '';
+
+  let left = msg.trivia.timeLimitSec || 10;
+  const timerEl = document.getElementById('triviaTimer');
+  timerEl.textContent = `${left}s`;
+
+  triviaTimerId = setInterval(() => {
+    left -= 1;
+    timerEl.textContent = `${Math.max(0, left)}s`;
+    if (left <= 0) {
+      clearInterval(triviaTimerId);
+      closeTriviaModal();
+      showToast('超過作答時間，冷卻 5 秒後可重試！', 'warn');
+    }
+  }, 1000);
+
+  msg.trivia.options.forEach((optText, idx) => {
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.style.justifyContent = 'flex-start';
+    btn.style.textAlign = 'left';
+    btn.textContent = optText;
+    btn.addEventListener('click', () => {
+      client?.send({ type: 'trivia_answer', nodeId: msg.nodeId, optionIndex: idx });
+    });
+    optBox.appendChild(btn);
+  });
+
+  modal.classList.remove('hidden');
+}
+
+function closeTriviaModal() {
+  clearInterval(triviaTimerId);
+  document.getElementById('triviaModal').classList.add('hidden');
+}
+
+document.getElementById('btnStoryClose').addEventListener('click', () => {
+  document.getElementById('storyModal').classList.add('hidden');
+});
+
+function sendMove(dc, dr) {
+  if (!client) return;
+  if (dc === 0 && dr === 0) {
+    renderAll();
+    return;
+  }
+  client.send({ type: 'player_move', dc, dr });
+}
+
+document.querySelectorAll('.dpad-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const dc = Number(btn.dataset.dc || 0);
+    const dr = Number(btn.dataset.dr || 0);
+    sendMove(dc, dr);
+  });
+});
+
+document.getElementById('btnInteract').addEventListener('click', () => {
+  client?.send({ type: 'player_interact' });
+});
+
+// 支援桌機/筆電測試直接用鍵盤方向鍵 / WASD / 空白鍵操作手機端
+window.addEventListener('keydown', (e) => {
+  if (!myUid) return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); sendMove(0, -1); }
+  else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { e.preventDefault(); sendMove(0, 1); }
+  else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); sendMove(-1, 0); }
+  else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { e.preventDefault(); sendMove(1, 0); }
+  else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); client?.send({ type: 'player_interact' }); }
+});
+
+// 投票倒數畫面每秒刷新
+setInterval(() => {
+  if (latestState?.phase === 'voting') renderVotePanel();
+}, 1000);

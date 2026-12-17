@@ -1,0 +1,1266 @@
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import {
+  GRID,
+  ROLES,
+  ROLE_IDS,
+  ACTS,
+  TRIVIA,
+  evaluateEnding,
+  GROUP_CREDITS,
+} from './public/js/game-data.js';
+import {
+  sanitizeNickname,
+  validateStudentId,
+  maskStudentIdTail,
+} from './public/js/profanity.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const PORT = Number(process.env.PORT || 3000);
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+};
+
+const AFK_SLEEP_MS = 45_000;
+const KEY_AFK_RELEASE_MS = 30_000;
+const MOVE_WINDOW_MS = 1000;
+const MAX_MOVES_PER_WINDOW = 2;
+const FREEZE_DURATION_MS = 30_000;
+const TRIVIA_COOLDOWN_MS = 5_000;
+
+const rooms = new Map();
+
+function makeRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return code;
+}
+
+function getActWalkableSet(actNum, unlockedGates) {
+  const act = ACTS[actNum];
+  const merged = new Set(act.walkableDef.base);
+  for (const gid of unlockedGates) {
+    const gateCells = act.walkableDef.gates[gid];
+    if (gateCells) {
+      for (const cell of gateCells) merged.add(cell);
+    }
+  }
+  return merged;
+}
+
+function createRoom(requestedCode) {
+  const code = (requestedCode || makeRoomCode()).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || makeRoomCode();
+  const hostKey = crypto.randomBytes(12).toString('hex');
+  const now = Date.now();
+  const room = {
+    code,
+    hostKey,
+    createdAt: now,
+    phase: 'lobby', // lobby | playing | voting | ended
+    lockedJoin: false,
+    act: 1,
+    actStartedAt: now,
+    actLockSeconds: ACTS[1].minLockSeconds,
+    unlockedGates: new Set(),
+    solvedNodes: new Set(),
+    deliveredItems: new Set(), // e.g. ['woz_board', 'byteshop_order']
+    chargeProgress: {}, // nodeId -> { ms, holders: [] }
+    metrics: { product: 50, survival: 50, team: 50 },
+    votes: {}, // actNum -> { active, startedAt, endsAt, counts: {A,B}, voters: Map<uid,opt>, winner }
+    discoverers: [], // [{ uid, nickname, role, title, act, at }]
+    logs: [
+      { id: 'init', text: '展示廳已開啟！請用手機掃描 QR Code 輸入學號與 4 字內短暱稱進房。', tone: 'info', at: now },
+    ],
+    players: new Map(), // uid -> player
+    studentIndex: new Map(), // studentId -> uid
+    bannedDevices: new Set(), // deviceToken
+    bots: new Set(), // uid of server-spawned bots
+    pendingBroadcast: false,
+  };
+  rooms.set(code, room);
+  return room;
+}
+
+// 預設建立一個立即可用的公開教室房，避免投影開啟時還要額外步驟
+if (!rooms.has('JOBS01')) {
+  createRoom('JOBS01');
+}
+
+function pushLog(room, text, tone = 'info') {
+  room.logs.unshift({
+    id: crypto.randomBytes(4).toString('hex'),
+    text,
+    tone,
+    at: Date.now(),
+  });
+  if (room.logs.length > 18) room.logs.length = 18;
+}
+
+function clampMetric(v) {
+  return Math.max(0, Math.min(100, Math.round(v)));
+}
+
+function applyMetricsDelta(room, delta) {
+  if (!delta) return;
+  room.metrics.product = clampMetric(room.metrics.product + (delta.product || 0));
+  room.metrics.survival = clampMetric(room.metrics.survival + (delta.survival || 0));
+  room.metrics.team = clampMetric(room.metrics.team + (delta.team || 0));
+}
+
+function assignSpawn(room, actNum) {
+  const spawns = ACTS[actNum].spawns;
+  const idx = room.players.size % spawns.length;
+  return { ...spawns[idx] };
+}
+
+function assignRole(room, preferredRole) {
+  if (preferredRole && ROLES[preferredRole]) return preferredRole;
+  const counts = Object.fromEntries(ROLE_IDS.map((id) => [id, 0]));
+  for (const p of room.players.values()) {
+    if (counts[p.role] !== undefined) counts[p.role]++;
+  }
+  return ROLE_IDS.slice().sort((a, b) => counts[a] - counts[b])[0];
+}
+
+function buildPublicRoomState(room) {
+  const now = Date.now();
+  const actDef = ACTS[room.act];
+  const lockRemainingMs = Math.max(0, room.actStartedAt + room.actLockSeconds * 1000 - now);
+
+  const playersPublic = [];
+  for (const p of room.players.values()) {
+    playersPublic.push({
+      uid: p.uid,
+      nickname: p.nickname,
+      role: p.role,
+      c: p.c,
+      r: p.r,
+      status: p.frozenUntil > now ? 'frozen' : p.status, // active | sleeping | frozen
+      connected: p.connected,
+      holdingItem: p.holdingItem,
+      lastMoveAt: p.lastMoveAt,
+      lastInteractAt: p.lastInteractAt,
+      achievements: Array.from(p.achievements),
+      eggsFound: Array.from(p.eggsFound),
+      isBot: Boolean(p.isBot),
+    });
+  }
+
+  const currentVote = room.votes[room.act]
+    ? {
+        id: actDef.vote.id,
+        title: actDef.vote.title,
+        prompt: actDef.vote.prompt,
+        options: actDef.vote.options,
+        active: room.votes[room.act].active,
+        endsAt: room.votes[room.act].endsAt,
+        counts: room.votes[room.act].counts,
+        votedCount: room.votes[room.act].voters.size,
+        winner: room.votes[room.act].winner || null,
+      }
+    : null;
+
+  return {
+    code: room.code,
+    phase: room.phase,
+    lockedJoin: room.lockedJoin,
+    act: room.act,
+    actStartedAt: room.actStartedAt,
+    actLockSeconds: room.actLockSeconds,
+    lockRemainingMs,
+    unlockedGates: Array.from(room.unlockedGates),
+    solvedNodes: Array.from(room.solvedNodes),
+    deliveredItems: Array.from(room.deliveredItems),
+    chargeProgress: room.chargeProgress,
+    metrics: room.metrics,
+    currentVote,
+    ending: room.phase === 'ended' ? evaluateEnding({
+      metrics: room.metrics,
+      votes: room.votes,
+      easterEggs: room.discoverers,
+      act: room.act,
+    }) : null,
+    discoverers: room.discoverers.slice(0, 24),
+    logs: room.logs.slice(0, 10),
+    players: playersPublic,
+    serverNow: now,
+  };
+}
+
+function buildAdminRoster(room) {
+  const now = Date.now();
+  const list = [];
+  for (const p of room.players.values()) {
+    list.push({
+      uid: p.uid,
+      nickname: p.nickname,
+      studentIdTail: maskStudentIdTail(p.studentId),
+      studentId: p.studentId, // 僅傳給 Host 側邊管理面板，Canvas 絕不繪製
+      role: p.role,
+      status: p.frozenUntil > now ? 'frozen' : p.status,
+      frozenRemainingSec: p.frozenUntil > now ? Math.ceil((p.frozenUntil - now) / 1000) : 0,
+      connected: p.connected,
+      holdingItem: p.holdingItem,
+      isBot: Boolean(p.isBot),
+      achievementsCount: p.achievements.size,
+    });
+  }
+  return list;
+}
+
+function sendJson(ws, payload) {
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function broadcastRoom(room, includeAdmin = true) {
+  const publicState = buildPublicRoomState(room);
+  const msgPublic = JSON.stringify({ type: 'state', state: publicState });
+  const msgAdmin = includeAdmin
+    ? JSON.stringify({ type: 'admin_roster', roster: buildAdminRoster(room) })
+    : null;
+
+  for (const client of wss.clients) {
+    if (client.readyState !== 1) continue;
+    if (client.roomCode !== room.code) continue;
+    if (client.isHost) {
+      client.send(msgPublic);
+      if (msgAdmin && client.isAuthenticatedHost) {
+        client.send(msgAdmin);
+      }
+    } else if (client.uid) {
+      client.send(msgPublic);
+    }
+  }
+}
+
+function scheduleBroadcast(room) {
+  if (room.pendingBroadcast) return;
+  room.pendingBroadcast = true;
+  setTimeout(() => {
+    room.pendingBroadcast = false;
+    broadcastRoom(room, true);
+  }, 60);
+}
+
+function resetRoomForAct(room, nextAct) {
+  const now = Date.now();
+  room.act = nextAct;
+  room.phase = 'playing';
+  room.actStartedAt = now;
+  room.actLockSeconds = ACTS[nextAct].minLockSeconds;
+  room.unlockedGates.clear();
+  room.solvedNodes.clear();
+  room.deliveredItems.clear();
+  room.chargeProgress = {};
+  for (const p of room.players.values()) {
+    const sp = assignSpawn(room, nextAct);
+    p.c = sp.c;
+    p.r = sp.r;
+    p.holdingItem = null;
+    p.lastInteractAt = now;
+  }
+  pushLog(room, `🎬 進入${ACTS[nextAct].title}（${ACTS[nextAct].years}）！`, 'act');
+}
+
+function startVoteForAct(room) {
+  const actDef = ACTS[room.act];
+  if (!actDef?.vote) return false;
+  if (room.votes[room.act]?.active || room.votes[room.act]?.winner) return false;
+
+  const now = Date.now();
+  room.phase = 'voting';
+  room.votes[room.act] = {
+    active: true,
+    startedAt: now,
+    endsAt: now + actDef.vote.durationSec * 1000,
+    counts: { A: 0, B: 0 },
+    voters: new Map(),
+    winner: null,
+  };
+  pushLog(room, `🗳️ 開啟${actDef.vote.title}！請用手機投票（Zzz 睡眠中不計入分母）。`, 'vote');
+  // 模擬機器人自動在 2～4 秒後投票
+  for (const uid of room.bots) {
+    const bot = room.players.get(uid);
+    if (!bot || bot.status === 'sleeping') continue;
+    setTimeout(() => {
+      const v = room.votes[room.act];
+      if (!v || !v.active || v.voters.has(uid)) return;
+      const opt = Math.random() < 0.65 ? 'A' : 'B';
+      v.voters.set(uid, opt);
+      v.counts[opt] = (v.counts[opt] || 0) + 1;
+      checkVoteEarlyFinish(room);
+      scheduleBroadcast(room);
+    }, 1200 + Math.random() * 2500);
+  }
+  return true;
+}
+
+function checkVoteEarlyFinish(room) {
+  const v = room.votes[room.act];
+  if (!v || !v.active) return;
+  let activeEligible = 0;
+  for (const p of room.players.values()) {
+    if (p.connected && p.status !== 'sleeping' && p.frozenUntil <= Date.now()) {
+      activeEligible++;
+    }
+  }
+  if (activeEligible > 0 && v.voters.size >= activeEligible) {
+    finalizeVote(room);
+  }
+}
+
+function finalizeVote(room) {
+  const v = room.votes[room.act];
+  if (!v || !v.active) return;
+  v.active = false;
+  const countA = v.counts.A || 0;
+  const countB = v.counts.B || 0;
+  const winner = countA >= countB ? 'A' : 'B';
+  v.winner = winner;
+
+  const actDef = ACTS[room.act];
+  const winOpt = actDef.vote.options.find((o) => o.id === winner);
+  if (winOpt) {
+    applyMetricsDelta(room, winOpt.delta);
+    pushLog(room, `✅ 投票結算【${winner} 勝出】(${countA} vs ${countB})：${winOpt.effectText}`, 'act');
+  }
+
+  if (room.act < 3) {
+    room.phase = 'act_complete';
+  } else {
+    room.phase = 'ended';
+    pushLog(room, '🏁 三幕探索全數完成！已產出企業管理復盤指標與彩蛋表揚名單！', 'act');
+  }
+  broadcastRoom(room, true);
+}
+
+function unlockActTransitionOrAdvance(room) {
+  if (room.phase === 'act_complete' && room.act < 3) {
+    resetRoomForAct(room, room.act + 1);
+    broadcastRoom(room, true);
+  }
+}
+
+function dropHeldItem(room, player, reasonText) {
+  if (!player.holdingItem) return;
+  const held = player.holdingItem;
+  player.holdingItem = null;
+  // 把該拾取節點重新打開
+  const actDef = ACTS[room.act];
+  const pickupNode = actDef.nodes.find((n) => n.type === 'pickup' && n.itemId === held);
+  if (pickupNode) {
+    room.solvedNodes.delete(pickupNode.id);
+  }
+  if (reasonText) pushLog(room, reasonText, 'warn');
+}
+
+function handlePlayerInteract(room, player, ws) {
+  const now = Date.now();
+  if (player.frozenUntil > now) {
+    sendJson(ws, { type: 'toast', tone: 'error', text: '你目前被主持人冷凍中，請稍候再互動。' });
+    return;
+  }
+  player.lastActiveAt = now;
+  player.lastInteractAt = now;
+  if (player.status === 'sleeping') {
+    player.status = 'active';
+  }
+
+  const actDef = ACTS[room.act];
+  // 找玩家位置周圍距離 <= 1 的節點
+  const nearby = actDef.nodes.filter(
+    (n) => Math.abs(n.c - player.c) <= 1 && Math.abs(n.r - player.r) <= 1
+  );
+
+  if (nearby.length === 0) {
+    sendJson(ws, { type: 'toast', tone: 'info', text: '附近沒有可互動的物件或機關喔！' });
+    return;
+  }
+
+  // 優先處理關鍵交互
+  for (const node of nearby) {
+    if (node.type === 'pickup') {
+      if (room.solvedNodes.has(node.id) || room.deliveredItems.has(node.itemId)) {
+        continue;
+      }
+      if (node.requiredRole && player.role !== node.requiredRole) {
+        const reqName = ROLES[node.requiredRole]?.name || node.requiredRole;
+        sendJson(ws, {
+          type: 'toast',
+          tone: 'warn',
+          text: `「${node.itemLabel}」需由【${reqName}】職能來拾取！快呼喚該職能的同學過來！`,
+        });
+        return;
+      }
+      if (player.holdingItem) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '你手上已經拿著一個關鍵道具了，請先去交付！' });
+        return;
+      }
+      player.holdingItem = node.itemId;
+      room.solvedNodes.add(node.id);
+      pushLog(room, `🔑 ${player.nickname} 拾取了【${node.itemLabel}】！`, 'good');
+      sendJson(ws, { type: 'toast', tone: 'good', text: `已取得「${node.itemLabel}」！快帶往中央組裝檯！` });
+      scheduleBroadcast(room);
+      return;
+    }
+
+    if (node.type === 'relay') {
+      if (room.solvedNodes.has(node.id)) {
+        sendJson(ws, { type: 'toast', tone: 'info', text: '組裝檯已完成，前往下一區大門吧！' });
+        return;
+      }
+      if (player.holdingItem && node.requiresItems.includes(player.holdingItem)) {
+        const delivered = player.holdingItem;
+        player.holdingItem = null;
+        room.deliveredItems.add(delivered);
+        pushLog(room, `🧩 ${player.nickname} 交付了關鍵組件！(${room.deliveredItems.size}/${node.requiresItems.length})`, 'good');
+        if (node.requiresItems.every((it) => room.deliveredItems.has(it))) {
+          room.solvedNodes.add(node.id);
+          if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
+          applyMetricsDelta(room, node.metricsDelta);
+          pushLog(room, `🎉 ${node.successLog}`, 'act');
+        }
+        scheduleBroadcast(room);
+        return;
+      } else {
+        const missing = node.requiresItems.filter((it) => !room.deliveredItems.has(it));
+        sendJson(ws, {
+          type: 'toast',
+          tone: 'warn',
+          text: `${node.hint}（還缺 ${missing.length} 件）`,
+        });
+        return;
+      }
+    }
+
+    if (node.type === 'trivia_chest') {
+      if (room.solvedNodes.has(node.id)) {
+        sendJson(ws, { type: 'toast', tone: 'info', text: '這個史料寶箱已經被解鎖囉！' });
+        return;
+      }
+      if (player.triviaCooldownUntil > now) {
+        const sec = Math.ceil((player.triviaCooldownUntil - now) / 1000);
+        sendJson(ws, { type: 'toast', tone: 'warn', text: `答錯冷卻中，請等 ${sec} 秒後再挑戰！` });
+        return;
+      }
+      const trivia = TRIVIA[node.triviaId];
+      if (trivia) {
+        player.activeTrivia = { nodeId: node.id, triviaId: trivia.id, expiresAt: now + 10_000 };
+        sendJson(ws, {
+          type: 'trivia_prompt',
+          nodeId: node.id,
+          title: node.title,
+          trivia: {
+            id: trivia.id,
+            question: trivia.question,
+            options: trivia.options,
+            timeLimitSec: 10,
+          },
+        });
+        return;
+      }
+    }
+
+    if (node.type === 'easter_egg') {
+      if (!player.eggsFound.has(node.id)) {
+        player.eggsFound.add(node.id);
+      }
+      if (!room.solvedNodes.has(node.id)) {
+        room.solvedNodes.add(node.id);
+        applyMetricsDelta(room, node.metricsDelta);
+        room.discoverers.push({
+          uid: player.uid,
+          nickname: player.nickname,
+          role: player.role,
+          title: node.title,
+          act: room.act,
+          at: now,
+        });
+        pushLog(room, `🥚 ${player.nickname} 發現隱藏彩蛋【${node.title}】！`, 'egg');
+      }
+      sendJson(ws, {
+        type: 'story_card',
+        title: node.title,
+        body: node.story,
+        badge: '隱藏彩蛋發現！',
+      });
+      scheduleBroadcast(room);
+      return;
+    }
+
+    if (node.type === 'role_clue') {
+      if (node.role === player.role) {
+        const firstTime = !player.achievements.has(node.achId);
+        player.achievements.add(node.achId);
+        if (firstTime) {
+          applyMetricsDelta(room, { product: 2, survival: 2, team: 2 });
+          pushLog(room, `⭐ ${player.nickname} 完成專屬支線【${node.title}】！`, 'good');
+        }
+        sendJson(ws, {
+          type: 'story_card',
+          title: node.title,
+          body: node.story,
+          badge: '個人專屬成就解鎖！',
+        });
+        scheduleBroadcast(room);
+        return;
+      } else {
+        const roleName = ROLES[node.role]?.name || node.role;
+        sendJson(ws, {
+          type: 'story_card',
+          title: node.title,
+          body: `${node.story}\n\n（這是【${roleName}】的專屬成就線索，記得提醒該職能的同學過來收集！）`,
+          badge: `${roleName} 專屬線索`,
+        });
+        return;
+      }
+    }
+
+    if (node.type === 'act_portal') {
+      const lockRem = room.actStartedAt + room.actLockSeconds * 1000 - now;
+      if (lockRem > 0) {
+        sendJson(ws, {
+          type: 'toast',
+          tone: 'warn',
+          text: `階段時間鎖還有 ${Math.ceil(lockRem / 1000)} 秒才解開，先探索周圍寶箱與彩蛋吧！`,
+        });
+        return;
+      }
+      if (room.phase === 'playing') {
+        startVoteForAct(room);
+        broadcastRoom(room, true);
+      } else {
+        sendJson(ws, { type: 'toast', tone: 'info', text: '投票進行中或已完成！' });
+      }
+      return;
+    }
+
+    if (node.type === 'charge_circle') {
+      sendJson(ws, { type: 'toast', tone: 'info', text: node.hint });
+      return;
+    }
+  }
+}
+
+function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
+  const now = Date.now();
+  const pending = player.activeTrivia;
+  player.activeTrivia = null;
+  player.lastActiveAt = now;
+  player.lastInteractAt = now;
+
+  if (!pending || pending.nodeId !== nodeId) {
+    sendJson(ws, { type: 'toast', tone: 'warn', text: '題目已過期或已經作答過了。' });
+    return;
+  }
+  const trivia = TRIVIA[pending.triviaId];
+  const node = ACTS[room.act].nodes.find((n) => n.id === nodeId);
+  if (!trivia || !node) return;
+
+  if (now > pending.expiresAt) {
+    player.triviaCooldownUntil = now + TRIVIA_COOLDOWN_MS;
+    sendJson(ws, {
+      type: 'trivia_result',
+      correct: false,
+      message: '超過 10 秒作答時間！冷卻 5 秒後可再試一次。',
+      cooldownSec: 5,
+    });
+    return;
+  }
+
+  if (Number(optionIndex) === trivia.answerIndex) {
+    if (!room.solvedNodes.has(node.id)) {
+      room.solvedNodes.add(node.id);
+      if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
+      applyMetricsDelta(room, node.metricsDelta);
+      room.discoverers.push({
+        uid: player.uid,
+        nickname: player.nickname,
+        role: player.role,
+        title: node.title,
+        act: room.act,
+        at: now,
+      });
+      pushLog(room, `💡 ${player.nickname} 答對快問快答，開啟【${node.title}】！`, 'good');
+      if (node.unlocksGate) {
+        pushLog(room, '🚪 通往下一個區域的大門已解鎖！', 'act');
+      }
+      scheduleBroadcast(room);
+    }
+    sendJson(ws, {
+      type: 'trivia_result',
+      correct: true,
+      message: trivia.explanation,
+      cooldownSec: 0,
+    });
+  } else {
+    player.triviaCooldownUntil = now + TRIVIA_COOLDOWN_MS;
+    sendJson(ws, {
+      type: 'trivia_result',
+      correct: false,
+      message: '答錯囉！5 秒冷卻後可再次開啟寶箱重試。',
+      cooldownSec: 5,
+    });
+  }
+}
+
+// 伺服器背景 Tick：集氣光圈(5秒)、45秒 Zzz 睡眠、30秒持有關鍵道具自動釋放、投票倒數
+setInterval(() => {
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    let changed = false;
+
+    // 1. AFK 判定 & 道具釋放
+    for (const p of room.players.values()) {
+      if (!p.connected && !p.isBot) continue;
+      if (p.holdingItem && now - p.lastActiveAt >= KEY_AFK_RELEASE_MS) {
+        dropHeldItem(
+          room,
+          p,
+          `⏳ ${p.nickname} 持有關鍵道具掛機超過 30 秒，系統已自動釋放回原地供其他同學領取！`
+        );
+        changed = true;
+      }
+      if (p.status === 'active' && now - p.lastActiveAt >= AFK_SLEEP_MS) {
+        p.status = 'sleeping';
+        changed = true;
+      }
+    }
+
+    // 2. 集氣光圈運算
+    if (room.phase === 'playing') {
+      const actDef = ACTS[room.act];
+      let activeTotal = 0;
+      for (const p of room.players.values()) {
+        if ((p.connected || p.isBot) && p.status !== 'sleeping' && p.frozenUntil <= now) {
+          activeTotal++;
+        }
+      }
+      for (const node of actDef.nodes) {
+        if (node.type !== 'charge_circle' || room.solvedNodes.has(node.id)) continue;
+        const holders = [];
+        for (const p of room.players.values()) {
+          if ((p.connected || p.isBot) && p.status !== 'sleeping' && p.frozenUntil <= now) {
+            if (Math.abs(p.c - node.c) <= node.radius && Math.abs(p.r - node.r) <= node.radius) {
+              holders.push(p.nickname);
+            }
+          }
+        }
+        const required = activeTotal >= 3 ? node.requiredCount : Math.max(1, activeTotal);
+        const prev = room.chargeProgress[node.id] || { ms: 0, holders: [], required };
+        let ms = prev.ms || 0;
+        if (holders.length >= required && activeTotal > 0) {
+          ms = Math.min(node.holdSeconds * 1000, ms + 250);
+          if (ms >= node.holdSeconds * 1000) {
+            room.solvedNodes.add(node.id);
+            if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
+            applyMetricsDelta(room, node.metricsDelta);
+            pushLog(room, `⚡ ${node.successLog}`, 'act');
+            room.chargeProgress[node.id] = { ms: node.holdSeconds * 1000, holders, required, done: true };
+            changed = true;
+          } else {
+            room.chargeProgress[node.id] = { ms, holders, required, done: false };
+            changed = true;
+          }
+        } else if (ms > 0 || prev.holders?.length !== holders.length || prev.required !== required) {
+          ms = Math.max(0, ms - 250);
+          room.chargeProgress[node.id] = { ms, holders, required, done: false };
+          changed = true;
+        }
+      }
+    }
+
+    // 3. 投票倒數結算
+    const v = room.votes[room.act];
+    if (v && v.active && now >= v.endsAt) {
+      finalizeVote(room);
+      changed = false; // finalizeVote 已 broadcast
+    }
+
+    // 4. 模擬機器人漫遊（若 Host 啟用模擬）
+    if (room.bots.size > 0 && room.phase === 'playing') {
+      const walkable = getActWalkableSet(room.act, room.unlockedGates);
+      const actDef = ACTS[room.act];
+      const chargeNode = actDef.nodes.find((n) => n.type === 'charge_circle' && !room.solvedNodes.has(n.id));
+      for (const uid of room.bots) {
+        const bot = room.players.get(uid);
+        if (!bot || bot.status === 'sleeping' || bot.frozenUntil > now) continue;
+        if (Math.random() < 0.35) {
+          const dirs = [
+            [1, 0], [-1, 0], [0, 1], [0, -1],
+          ];
+          let chosen;
+          if (chargeNode && Math.random() < 0.55) {
+            // 部分機器人會朝集氣光圈走，方便展示集氣效果
+            const dc = Math.sign(chargeNode.c - bot.c);
+            const dr = Math.sign(chargeNode.r - bot.r);
+            chosen = Math.random() < 0.5 && dc !== 0 ? [dc, 0] : [0, dr];
+          } else {
+            chosen = dirs[Math.floor(Math.random() * dirs.length)];
+          }
+          const nc = bot.c + chosen[0];
+          const nr = bot.r + chosen[1];
+          if (walkable.has(`${nc},${nr}`)) {
+            bot.c = nc;
+            bot.r = nr;
+            bot.lastActiveAt = now;
+            bot.lastMoveAt = now;
+            changed = true;
+          }
+        }
+      }
+    }
+
+    if (changed) {
+      scheduleBroadcast(room);
+    }
+  }
+}, 250);
+
+// HTTP 靜態與 API 服務
+const server = http.createServer(async (req, res) => {
+  try {
+    const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const pathname = urlObj.pathname;
+
+    if (pathname === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (pathname === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({
+        ok: true,
+        rooms: rooms.size,
+        players: Array.from(rooms.values()).reduce((sum, r) => sum + r.players.size, 0),
+      }));
+      return;
+    }
+
+    if (pathname === '/api/room/create' && req.method === 'POST') {
+      const room = createRoom();
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ code: room.code, hostKey: room.hostKey }));
+      return;
+    }
+
+    let relPath = pathname;
+    if (relPath === '/') relPath = '/index.html';
+    else if (relPath === '/play') relPath = '/play.html';
+
+    const safePath = path.normalize(relPath).replace(/^(\.\.[/\\])+/, '');
+    const fullPath = path.join(PUBLIC_DIR, safePath);
+    if (!fullPath.startsWith(PUBLIC_DIR)) {
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+
+    const data = await fs.readFile(fullPath);
+    const ext = path.extname(fullPath).toLowerCase();
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-store',
+    });
+    res.end(data);
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+    } else {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Server Error');
+    }
+  }
+});
+
+const wss = new WebSocketServer({ server, path: '/ws' });
+
+wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+
+  ws.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    const now = Date.now();
+
+    // 1. Host 連線或建立房間
+    if (msg.type === 'host_connect') {
+      const code = String(msg.roomCode || 'JOBS01').toUpperCase();
+      let room = rooms.get(code);
+      if (!room) {
+        room = createRoom(code);
+      }
+      ws.roomCode = room.code;
+      ws.isHost = true;
+      // 本機同源預設允許該房間首個 Host 或持正確 hostKey 者取得管理權限
+      if (!msg.hostKey || msg.hostKey === room.hostKey || room.code === 'JOBS01') {
+        ws.isAuthenticatedHost = true;
+      }
+      sendJson(ws, {
+        type: 'host_ready',
+        roomCode: room.code,
+        hostKey: room.hostKey,
+        state: buildPublicRoomState(room),
+        roster: buildAdminRoster(room),
+      });
+      return;
+    }
+
+    // 2. 學生手機進房（學號 ＋ 4 字內短暱稱 ＋ deviceToken 防冒用）
+    if (msg.type === 'player_join') {
+      const code = String(msg.roomCode || 'JOBS01').toUpperCase();
+      const room = rooms.get(code);
+      if (!room) {
+        sendJson(ws, { type: 'join_error', reason: `找不到房間代碼「${code}」` });
+        return;
+      }
+      const deviceToken = String(msg.deviceToken || '').trim().slice(0, 64);
+      if (!deviceToken) {
+        sendJson(ws, { type: 'join_error', reason: '裝置驗證碼遺失，請重新整理網頁' });
+        return;
+      }
+      if (room.bannedDevices.has(deviceToken)) {
+        sendJson(ws, { type: 'join_error', reason: '此裝置已被主持人封鎖，限制進入本場房間。' });
+        return;
+      }
+
+      const idCheck = validateStudentId(msg.studentId);
+      if (!idCheck.ok) {
+        sendJson(ws, { type: 'join_error', reason: idCheck.reason });
+        return;
+      }
+      const nickCheck = sanitizeNickname(msg.nickname);
+      if (!nickCheck.ok) {
+        sendJson(ws, { type: 'join_error', reason: nickCheck.reason });
+        return;
+      }
+
+      const existingUid = room.studentIndex.get(idCheck.value);
+      let player;
+      if (existingUid && room.players.has(existingUid)) {
+        const existing = room.players.get(existingUid);
+        // 防冒用：同一個學號綁定原裝置 Device Token，禁止不同手機重複登入
+        if (existing.deviceToken !== deviceToken) {
+          sendJson(ws, {
+            type: 'join_error',
+            reason: '此學號已經在另一台裝置登入！若剛換手機或被冒用，請舉手請主持人從後台釋放。',
+          });
+          return;
+        }
+        player = existing;
+        player.nickname = nickCheck.value;
+        player.connected = true;
+        player.status = 'active';
+        player.lastActiveAt = now;
+      } else {
+        if (room.lockedJoin) {
+          sendJson(ws, { type: 'join_error', reason: '主持人已鎖定房間，目前暫停新同學加入。' });
+          return;
+        }
+        const uid = 'p_' + crypto.randomBytes(6).toString('hex');
+        const spawn = assignSpawn(room, room.act);
+        const role = assignRole(room, msg.preferredRole);
+        player = {
+          uid,
+          studentId: idCheck.value,
+          nickname: nickCheck.value,
+          deviceToken,
+          role,
+          c: spawn.c,
+          r: spawn.r,
+          status: 'active',
+          connected: true,
+          holdingItem: null,
+          moveTimestamps: [],
+          lastActiveAt: now,
+          lastMoveAt: now,
+          lastInteractAt: 0,
+          frozenUntil: 0,
+          triviaCooldownUntil: 0,
+          activeTrivia: null,
+          achievements: new Set(),
+          eggsFound: new Set(),
+          isBot: false,
+        };
+        room.players.set(uid, player);
+        room.studentIndex.set(idCheck.value, uid);
+        pushLog(room, `👋 ${player.nickname}（${ROLES[role].name}）加入了冒險！`, 'info');
+      }
+
+      ws.roomCode = room.code;
+      ws.isHost = false;
+      ws.uid = player.uid;
+
+      sendJson(ws, {
+        type: 'joined',
+        uid: player.uid,
+        role: player.role,
+        nickname: player.nickname,
+        roomCode: room.code,
+        state: buildPublicRoomState(room),
+      });
+      scheduleBroadcast(room);
+      return;
+    }
+
+    // 3. 玩家移動（每秒最多 2 次限速）
+    if (msg.type === 'player_move' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+
+      if (player.frozenUntil > now) {
+        sendJson(ws, {
+          type: 'toast',
+          tone: 'error',
+          text: `已被主持人冷凍（剩 ${Math.ceil((player.frozenUntil - now) / 1000)} 秒）`,
+        });
+        return;
+      }
+
+      // 移動頻率限制：每秒最多 2 次
+      player.moveTimestamps = player.moveTimestamps.filter((t) => now - t < MOVE_WINDOW_MS);
+      if (player.moveTimestamps.length >= MAX_MOVES_PER_WINDOW) {
+        sendJson(ws, { type: 'rate_limited', text: '移動太快囉（每秒最多 2 步）' });
+        return;
+      }
+
+      const dc = Math.max(-1, Math.min(1, Math.trunc(Number(msg.dc) || 0)));
+      const dr = Math.max(-1, Math.min(1, Math.trunc(Number(msg.dr) || 0)));
+      if (Math.abs(dc) + Math.abs(dr) !== 1) return;
+
+      player.lastActiveAt = now;
+      if (player.status === 'sleeping') {
+        player.status = 'active';
+      }
+
+      const nc = player.c + dc;
+      const nr = player.r + dr;
+      const walkable = getActWalkableSet(room.act, room.unlockedGates);
+      if (walkable.has(`${nc},${nr}`)) {
+        player.moveTimestamps.push(now);
+        player.c = nc;
+        player.r = nr;
+        player.lastMoveAt = now;
+        scheduleBroadcast(room);
+      } else {
+        sendJson(ws, { type: 'bump_wall', c: nc, r: nr });
+      }
+      return;
+    }
+
+    // 4. 玩家互動 / 拾取 / 檢查寶箱 / 踩點觸發
+    if (msg.type === 'player_interact' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      handlePlayerInteract(room, player, ws);
+      return;
+    }
+
+    // 5. 玩家回答快問快答
+    if (msg.type === 'trivia_answer' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      handleTriviaAnswer(room, player, msg.nodeId, msg.optionIndex, ws);
+      return;
+    }
+
+    // 6. 玩家投票
+    if (msg.type === 'player_vote' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      const v = room.votes[room.act];
+      if (!v || !v.active) return;
+      if (player.frozenUntil > now) {
+        sendJson(ws, { type: 'toast', tone: 'error', text: '冷凍期間無法投票！' });
+        return;
+      }
+      const opt = msg.option === 'A' ? 'A' : msg.option === 'B' ? 'B' : null;
+      if (!opt) return;
+
+      player.lastActiveAt = now;
+      player.status = 'active';
+      const prevOpt = v.voters.get(player.uid);
+      if (prevOpt && prevOpt !== opt) {
+        v.counts[prevOpt] = Math.max(0, (v.counts[prevOpt] || 0) - 1);
+      }
+      if (prevOpt !== opt) {
+        v.voters.set(player.uid, opt);
+        v.counts[opt] = (v.counts[opt] || 0) + 1;
+      }
+      sendJson(ws, { type: 'vote_ack', option: opt });
+      checkVoteEarlyFinish(room);
+      scheduleBroadcast(room);
+      return;
+    }
+
+    // 7. 主持人隱形控制面板指令（僅限已驗證 Host，不封 IP）
+    if (msg.type === 'admin_action' && ws.isAuthenticatedHost && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      if (!room) return;
+      const action = msg.action;
+
+      if (action === 'start_game') {
+        room.phase = 'playing';
+        room.actStartedAt = now;
+        pushLog(room, '🎬 遊戲正式開始！歡迎來到 1976 年 Los Altos 車庫！', 'act');
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'toggle_lock_join') {
+        room.lockedJoin = !room.lockedJoin;
+        pushLog(room, room.lockedJoin ? '🔒 主持人已鎖定進房大門。' : '🔓 主持人已重新開放進房。', 'info');
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'kick' && msg.uid) {
+        const p = room.players.get(msg.uid);
+        if (p) {
+          dropHeldItem(room, p);
+          room.players.delete(p.uid);
+          room.studentIndex.delete(p.studentId);
+          room.bots.delete(p.uid);
+          for (const client of wss.clients) {
+            if (client.uid === p.uid) {
+              sendJson(client, { type: 'kicked', reason: '你已被主持人移出房間。' });
+              client.uid = null;
+            }
+          }
+          pushLog(room, `🚫 主持人已移出 ${p.nickname}。`, 'warn');
+          broadcastRoom(room, true);
+        }
+        return;
+      }
+
+      if (action === 'ban_device' && msg.uid) {
+        const p = room.players.get(msg.uid);
+        if (p) {
+          dropHeldItem(room, p);
+          room.bannedDevices.add(p.deviceToken);
+          room.players.delete(p.uid);
+          room.studentIndex.delete(p.studentId);
+          room.bots.delete(p.uid);
+          for (const client of wss.clients) {
+            if (client.uid === p.uid) {
+              sendJson(client, { type: 'kicked', reason: '此裝置已被主持人封鎖，無法重新加入。' });
+              client.uid = null;
+            }
+          }
+          pushLog(room, `⛔ 主持人已封鎖裝置並移出 ${p.nickname}（未封鎖教室 IP）。`, 'warn');
+          broadcastRoom(room, true);
+        }
+        return;
+      }
+
+      if (action === 'freeze' && msg.uid) {
+        const p = room.players.get(msg.uid);
+        if (p) {
+          p.frozenUntil = now + FREEZE_DURATION_MS;
+          pushLog(room, `🧊 主持人將 ${p.nickname} 冷凍 30 秒。`, 'warn');
+          broadcastRoom(room, true);
+        }
+        return;
+      }
+
+      if (action === 'force_rename' && msg.uid) {
+        const p = room.players.get(msg.uid);
+        const check = sanitizeNickname(msg.newNickname || '探險者');
+        if (p && check.ok) {
+          const old = p.nickname;
+          p.nickname = check.value;
+          for (const client of wss.clients) {
+            if (client.uid === p.uid) {
+              sendJson(client, { type: 'renamed', nickname: check.value });
+            }
+          }
+          pushLog(room, `✏️ 主持人將「${old}」改名為「${check.value}」。`, 'info');
+          broadcastRoom(room, true);
+        }
+        return;
+      }
+
+      if (action === 'reissue_key') {
+        // 補發鑰匙／強制解開目前所有門鎖與階段時間鎖
+        room.actLockSeconds = 0;
+        const actDef = ACTS[room.act];
+        for (const gid of Object.keys(actDef.walkableDef.gates)) {
+          room.unlockedGates.add(gid);
+        }
+        for (const node of actDef.nodes) {
+          if (node.type === 'relay' || node.type === 'charge_circle') {
+            room.solvedNodes.add(node.id);
+          }
+        }
+        pushLog(room, '🗝️ 主持人啟動緊急逃生鈕：已補發鑰匙並解開本幕所有通道與時間鎖！', 'act');
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'open_vote') {
+        if (!startVoteForAct(room)) {
+          if (room.votes[room.act]?.active) {
+            finalizeVote(room);
+          }
+        } else {
+          broadcastRoom(room, true);
+        }
+        return;
+      }
+
+      if (action === 'close_vote') {
+        finalizeVote(room);
+        return;
+      }
+
+      if (action === 'next_act') {
+        if (room.votes[room.act]?.active) {
+          finalizeVote(room);
+        }
+        if (room.act < 3) {
+          resetRoomForAct(room, room.act + 1);
+          broadcastRoom(room, true);
+        } else {
+          room.phase = 'ended';
+          broadcastRoom(room, true);
+        }
+        return;
+      }
+
+      if (action === 'spawn_bots') {
+        const count = Math.max(1, Math.min(35, Number(msg.count) || 8));
+        const sampleNames = [
+          '小蘋果', '阿偉', '凱莉', '工程師', '美編', '財務君', '書法家', '果粉',
+          '木頭人', '小麥', '可樂', '比特', '小傑', '安娜', '大熊', '阿哲',
+          '奶綠', '湯圓', '豆花', '奶茶', '阿呆', '小魚', '橘子', '藍莓',
+          '米奇', '波比', '小光', '雪莉', '阿豪', '米漿', '蘋果派', '老王',
+          '皮克斯', '奈特', '庫克',
+        ];
+        for (let i = 0; i < count; i++) {
+          const uid = 'bot_' + crypto.randomBytes(4).toString('hex');
+          const role = ROLE_IDS[i % ROLE_IDS.length];
+          const sp = assignSpawn(room, room.act);
+          const nick = sampleNames[(room.bots.size + i) % sampleNames.length];
+          const sid = `SIM${String(1000 + room.players.size)}`;
+          const bot = {
+            uid,
+            studentId: sid,
+            nickname: nick,
+            deviceToken: 'bot_' + uid,
+            role,
+            c: sp.c,
+            r: sp.r,
+            status: 'active',
+            connected: true,
+            holdingItem: null,
+            moveTimestamps: [],
+            lastActiveAt: now,
+            lastMoveAt: now,
+            lastInteractAt: 0,
+            frozenUntil: 0,
+            triviaCooldownUntil: 0,
+            activeTrivia: null,
+            achievements: new Set(),
+            eggsFound: new Set(),
+            isBot: true,
+          };
+          room.players.set(uid, bot);
+          room.bots.add(uid);
+        }
+        pushLog(room, `🤖 已加入 ${count} 位模擬同學進行教室演練！`, 'info');
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'clear_bots') {
+        for (const uid of room.bots) {
+          room.players.delete(uid);
+        }
+        room.bots.clear();
+        pushLog(room, '🧹 已清除所有模擬同學。', 'info');
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'reset_room') {
+        const fresh = createRoom(room.code);
+        // 保留已連線的玩家並重置到第一幕
+        for (const [uid, p] of room.players) {
+          if (p.isBot) continue;
+          const sp = assignSpawn(fresh, 1);
+          p.c = sp.c;
+          p.r = sp.r;
+          p.holdingItem = null;
+          p.frozenUntil = 0;
+          p.achievements = new Set();
+          p.eggsFound = new Set();
+          p.status = 'active';
+          fresh.players.set(uid, p);
+          fresh.studentIndex.set(p.studentId, uid);
+        }
+        pushLog(fresh, '🔄 主持人已重開新的一局！', 'act');
+        broadcastRoom(fresh, true);
+        return;
+      }
+    }
+  });
+
+  ws.on('close', () => {
+    if (!ws.roomCode || !ws.uid) return;
+    const room = rooms.get(ws.roomCode);
+    const player = room?.players.get(ws.uid);
+    if (player) {
+      player.connected = false;
+      player.status = 'sleeping';
+      scheduleBroadcast(room);
+    }
+  });
+});
+
+// 心跳偵測清理殭屍連線
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) {
+      ws.terminate();
+      continue;
+    }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, 20_000);
+
+server.listen(PORT, () => {
+  console.log(`Jobs RPG Server listening on http://localhost:${PORT}`);
+});

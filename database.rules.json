@@ -1,0 +1,32 @@
+{
+  "rules": {
+    "rooms": {
+      "$roomCode": {
+        "publicState": {
+          ".read": "auth != null",
+          ".write": "auth != null && (root.child('rooms').child($roomCode).child('hostUid').val() == auth.uid || !data.exists())"
+        },
+        "hostUid": {
+          ".read": "auth != null",
+          ".write": "auth != null && (!data.exists() || data.val() == auth.uid)"
+        },
+        "privateStudents": {
+          ".read": "auth != null && root.child('rooms').child($roomCode).child('hostUid').val() == auth.uid",
+          ".write": "auth != null"
+        },
+        "inbox": {
+          ".read": "auth != null && root.child('rooms').child($roomCode).child('hostUid').val() == auth.uid",
+          "$msgId": {
+            ".write": "auth != null"
+          }
+        },
+        "outbox": {
+          "$uid": {
+            ".read": "auth != null && auth.uid == $uid",
+            ".write": "auth != null && root.child('rooms').child($roomCode).child('hostUid').val() == auth.uid"
+          }
+        }
+      }
+    }
+  }
+}
