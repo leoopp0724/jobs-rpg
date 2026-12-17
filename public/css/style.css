@@ -165,6 +165,16 @@ button, input, select {
   border-color: #B42318;
 }
 
+.rec-badge.is-paused {
+  background: #FFF4D8;
+  color: #9A5508;
+  border-color: #D9822B;
+}
+
+.rec-badge.is-paused .rec-dot {
+  background: #F4C84C;
+}
+
 .rec-dot {
   width: 9px;
   height: 9px;

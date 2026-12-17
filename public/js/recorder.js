@@ -1,4 +1,5 @@
 // 自動錄影引擎（首選：Canvas captureStream + Web Audio 混音；備選：getDisplayMedia({ preferCurrentTab: true })）
+// 支援「只錄劇情精華」自動剪輯模式（非劇情空轉自動暫停，劇情發生／投票／轉場自動恢復錄製）
 // 具備：動態格式偵測(優先 mp4 其次 webm)、720p 20fps 1.5Mbps 降規穩態、分幕自動分段下載、IndexedDB 防當機暫存
 
 const DB_NAME = 'jobs_rpg_rec_db';
@@ -35,7 +36,7 @@ async function idbGetAllChunks() {
     const tx = db.transaction(STORE_NAME, 'readonly');
     const req = tx.objectStore(STORE_NAME).getAll();
     req.onsuccess = () => { db.close(); resolve(req.result || []); };
-    req.onerror = () => { db.close(); reject(req.error); };
+    req.onerror = () => { db.close(); reject(tx.error); };
   });
 }
 
@@ -112,6 +113,14 @@ export class StageRecorder {
     this.stream = null;
     this.displayStream = null;
     this.mode = 'canvas'; // 'canvas' | 'tab'
+    this.storyMode = true; // 預設開啟「只錄劇情精華」
+    this.manualHold = false; // 主持人手動強制補錄
+    this.phaseHold = false; // 投票／結算／結局階段持續錄影不暫停
+    this.pauseTimer = null;
+    this.paused = false;
+    this.activeMs = 0;
+    this.lastResumeAt = 0;
+    this.currentCue = '';
     this.sessionId = 'rec_' + Date.now();
     this.segmentIndex = 1;
     this.segmentLabel = '第1幕';
@@ -123,18 +132,111 @@ export class StageRecorder {
     this.pendingRotate = null;
   }
 
+  getActiveElapsedSec() {
+    if (!this.recording) return 0;
+    const runningSlice = !this.paused && this.lastResumeAt ? Date.now() - this.lastResumeAt : 0;
+    return Math.floor((this.activeMs + runningSlice) / 1000);
+  }
+
   emitStatus(extra = {}) {
     this.onStatus({
       recording: this.recording,
+      paused: this.paused,
+      storyMode: this.storyMode,
+      manualHold: this.manualHold,
+      currentCue: this.currentCue,
       mode: this.mode,
       mimeType: this.format.mimeType || 'default',
       ext: this.format.ext,
       segmentIndex: this.segmentIndex,
       segmentLabel: this.segmentLabel,
       bytesRecorded: this.bytesRecorded,
-      elapsedSec: this.recording ? Math.floor((Date.now() - this.startedAt) / 1000) : 0,
+      elapsedSec: this.getActiveElapsedSec(),
       ...extra,
     });
+  }
+
+  setStoryMode(enabled) {
+    this.storyMode = Boolean(enabled);
+    if (!this.storyMode) {
+      clearTimeout(this.pauseTimer);
+      this.resumeCapture('全程實況錄製中');
+    } else if (this.recording && !this.phaseHold && !this.manualHold) {
+      this.captureStoryBeat(4500, '切換為只錄劇情模式');
+    }
+    this.emitStatus();
+  }
+
+  toggleManualHold() {
+    this.manualHold = !this.manualHold;
+    if (this.manualHold) {
+      clearTimeout(this.pauseTimer);
+      this.resumeCapture('主持人手動補錄中');
+    } else if (this.storyMode && !this.phaseHold) {
+      this.pauseCapture();
+    }
+    this.emitStatus();
+  }
+
+  setPhaseHold(hold, cue = '') {
+    this.phaseHold = Boolean(hold);
+    if (!this.recording) return;
+    if (this.phaseHold) {
+      clearTimeout(this.pauseTimer);
+      this.resumeCapture(cue || '投票／結算完整錄製中');
+    } else if (this.storyMode && !this.manualHold) {
+      this.captureStoryBeat(5500, cue || '新階段開場');
+    }
+  }
+
+  captureStoryBeat(holdMs = 5800, cue = '') {
+    if (!this.recording) return;
+    if (cue) this.currentCue = cue;
+    if (!this.storyMode || this.phaseHold || this.manualHold) {
+      this.resumeCapture(cue);
+      return;
+    }
+    clearTimeout(this.pauseTimer);
+    this.resumeCapture(cue);
+    this.pauseTimer = setTimeout(() => {
+      if (this.recording && this.storyMode && !this.phaseHold && !this.manualHold) {
+        this.pauseCapture();
+      }
+    }, holdMs);
+  }
+
+  pauseCapture() {
+    if (!this.recorder || this.recorder.state !== 'recording') return;
+    try {
+      if (this.lastResumeAt) {
+        this.activeMs += Date.now() - this.lastResumeAt;
+        this.lastResumeAt = 0;
+      }
+      this.recorder.pause();
+      this.paused = true;
+      this.emitStatus();
+    } catch {
+      // ignore unsupported pause
+    }
+  }
+
+  resumeCapture(cue = '') {
+    if (cue) this.currentCue = cue;
+    if (!this.recorder) return;
+    if (this.recorder.state === 'paused') {
+      try {
+        this.recorder.resume();
+        this.paused = false;
+        this.lastResumeAt = Date.now();
+        this.emitStatus();
+      } catch {
+        // ignore
+      }
+    } else {
+      this.paused = false;
+      if (!this.lastResumeAt) this.lastResumeAt = Date.now();
+      this.emitStatus();
+    }
   }
 
   async checkRecoverableData() {
@@ -151,7 +253,6 @@ export class StageRecorder {
   async recoverAndDownload() {
     const all = await idbGetAllChunks();
     if (!all.length) return 0;
-    // 依 segmentIndex 分組下載
     const groups = new Map();
     for (const row of all) {
       const key = `${row.sessionId}_${row.segmentIndex}`;
@@ -184,10 +285,12 @@ export class StageRecorder {
     this.segmentIndex = 1;
     this.segmentLabel = segmentLabel;
     this.startedAt = Date.now();
+    this.activeMs = 0;
+    this.lastResumeAt = Date.now();
+    this.paused = false;
     this.bytesRecorded = 0;
     this.format = pickSupportedMimeType();
 
-    // 720p @ 20fps (specs: 15-24fps)
     const videoStream = this.canvas.captureStream(20);
     const tracks = [...videoStream.getVideoTracks()];
     const audioStream = this.audioEngine?.getRecordStream();
@@ -195,7 +298,11 @@ export class StageRecorder {
       tracks.push(...audioStream.getAudioTracks());
     }
     this.stream = new MediaStream(tracks);
-    return this._startSegmentRecorder();
+    const started = this._startSegmentRecorder();
+    if (started && this.storyMode) {
+      this.captureStoryBeat(5800, '開場揭幕');
+    }
+    return started;
   }
 
   async startTabFallbackRecording(segmentLabel = '第1幕') {
@@ -219,16 +326,23 @@ export class StageRecorder {
     this.segmentIndex = 1;
     this.segmentLabel = segmentLabel;
     this.startedAt = Date.now();
+    this.activeMs = 0;
+    this.lastResumeAt = Date.now();
+    this.paused = false;
     this.bytesRecorded = 0;
     this.format = pickSupportedMimeType();
     this.stream = this.displayStream;
-    return this._startSegmentRecorder();
+    const started = this._startSegmentRecorder();
+    if (started && this.storyMode) {
+      this.captureStoryBeat(5800, '開場揭幕');
+    }
+    return started;
   }
 
   _startSegmentRecorder() {
     this.chunks = [];
     const options = {
-      videoBitsPerSecond: 1_500_000, // 1.5 Mbps (specs: 1.2~1.8 Mbps)
+      videoBitsPerSecond: 1_500_000,
       audioBitsPerSecond: 96_000,
     };
     if (this.format.mimeType) options.mimeType = this.format.mimeType;
@@ -268,7 +382,8 @@ export class StageRecorder {
       this.chunks = [];
       if (blob.size > 0) {
         const stamp = new Date().toISOString().slice(11, 19).replace(/:/g, '');
-        triggerDownload(blob, `JobsRPG_${segLabel}_${stamp}.${ext}`);
+        const tag = this.storyMode ? '劇情精華_' : '';
+        triggerDownload(blob, `JobsRPG_${tag}${segLabel}_${stamp}.${ext}`);
         await idbDeleteSegment(sessId, segIdx).catch(() => {});
       }
       if (this.pendingRotate) {
@@ -276,9 +391,16 @@ export class StageRecorder {
         this.pendingRotate = null;
         this.segmentIndex += 1;
         this.segmentLabel = nextLabel;
+        this.paused = false;
+        this.lastResumeAt = Date.now();
         this._startSegmentRecorder();
+        if (this.storyMode && !this.phaseHold && !this.manualHold) {
+          this.captureStoryBeat(5800, `${nextLabel}開場`);
+        }
       } else {
+        clearTimeout(this.pauseTimer);
         this.recording = false;
+        this.paused = false;
         if (this.displayStream) {
           this.displayStream.getTracks().forEach((t) => t.stop());
           this.displayStream = null;
@@ -287,28 +409,49 @@ export class StageRecorder {
       }
     };
 
-    this.recorder.start(3000); // 每 3 秒寫入一段進 IndexedDB，防止當機遺失
+    this.recorder.start(3000);
     this.recording = true;
+    this.paused = false;
+    this.lastResumeAt = Date.now();
     this.emitStatus();
     return true;
   }
 
-  // 分幕自動分段存檔並無縫開啟下一段
+  _safeStopCurrent() {
+    clearTimeout(this.pauseTimer);
+    if (!this.recorder) return;
+    if (this.recorder.state === 'paused') {
+      try {
+        this.recorder.resume();
+      } catch {
+        // ignore
+      }
+      setTimeout(() => {
+        if (this.recorder && this.recorder.state !== 'inactive') {
+          this.recorder.stop();
+        }
+      }, 80);
+    } else if (this.recorder.state === 'recording') {
+      this.recorder.stop();
+    }
+  }
+
   rotateSegment(nextLabel) {
     if (!this.recording || !this.recorder) return;
-    if (this.recorder.state === 'recording') {
+    if (this.recorder.state === 'recording' || this.recorder.state === 'paused') {
       this.pendingRotate = nextLabel;
-      this.recorder.stop();
+      this._safeStopCurrent();
     }
   }
 
   stopAndExport() {
     if (!this.recording || !this.recorder) return;
     this.pendingRotate = null;
-    if (this.recorder.state === 'recording') {
-      this.recorder.stop();
+    if (this.recorder.state === 'recording' || this.recorder.state === 'paused') {
+      this._safeStopCurrent();
     } else {
       this.recording = false;
+      this.paused = false;
       this.emitStatus();
     }
   }

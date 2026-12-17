@@ -104,6 +104,7 @@ function createRoom(requestedCode) {
     metrics: { product: 50, survival: 50, team: 50 },
     votes: {}, // actNum -> { active, startedAt, endsAt, counts: {A,B}, voters: Map<uid,opt>, winner }
     discoverers: [], // [{ uid, nickname, role, title, act, at }]
+    storyBeat: null, // { id, badge, title, detail, actor, at }
     logs: [
       { id: 'init', text: '展示廳已開啟！請用手機掃描 QR Code 輸入學號與 4 字內短暱稱進房。', tone: 'info', at: now },
     ],
@@ -130,6 +131,17 @@ function pushLog(room, text, tone = 'info') {
     at: Date.now(),
   });
   if (room.logs.length > 18) room.logs.length = 18;
+}
+
+function setStoryBeat(room, { badge, title, detail, actor = '' }) {
+  room.storyBeat = {
+    id: crypto.randomBytes(4).toString('hex'),
+    badge: String(badge || '📜 劇情進展'),
+    title: String(title || ''),
+    detail: String(detail || ''),
+    actor: String(actor || ''),
+    at: Date.now(),
+  };
 }
 
 function clampMetric(v) {
@@ -219,6 +231,7 @@ function buildPublicRoomState(room) {
       easterEggs: room.discoverers,
       act: room.act,
     }) : null,
+    storyBeat: room.storyBeat,
     discoverers: room.discoverers.slice(0, 24),
     logs: room.logs.slice(0, 10),
     players: playersPublic,
@@ -300,6 +313,11 @@ function resetRoomForAct(room, nextAct) {
     p.holdingItem = null;
     p.lastInteractAt = now;
   }
+  setStoryBeat(room, {
+    badge: `ACT ${nextAct} 開幕`,
+    title: `${ACTS[nextAct].title}（${ACTS[nextAct].years}）`,
+    detail: ACTS[nextAct].subtitle || '新階段關鍵任務與劇情選擇正式展開！',
+  });
   pushLog(room, `🎬 進入${ACTS[nextAct].title}（${ACTS[nextAct].years}）！`, 'act');
 }
 
@@ -395,6 +413,11 @@ function finalizeVote(room) {
   const winOpt = actDef.vote.options.find((o) => o.id === winner);
   if (winOpt) {
     applyMetricsDelta(room, winOpt.delta);
+    setStoryBeat(room, {
+      badge: `第 ${room.act} 幕關鍵決策結果`,
+      title: `選項 ${winner} 勝出（${countA} vs ${countB}）`,
+      detail: winOpt.effectText || winOpt.label,
+    });
     pushLog(room, `✅ 投票結算【${winner} 勝出】(${countA} vs ${countB})：${winOpt.effectText}`, 'act');
   }
 
@@ -490,7 +513,20 @@ function performRelayDelivery(room, player, node) {
     room.solvedNodes.add(node.id);
     if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
     applyMetricsDelta(room, node.metricsDelta);
+    setStoryBeat(room, {
+      badge: '核心組裝完成・主線推進！',
+      title: node.title || '關鍵原型機完成組裝',
+      detail: node.successLog,
+      actor: player.nickname,
+    });
     pushLog(room, `🎉 ${node.successLog}`, 'act');
+  } else {
+    setStoryBeat(room, {
+      badge: `關鍵組件交付（${room.deliveredItems.size}/${node.requiresItems.length}）`,
+      title: `${player.nickname} 送達組件至【${node.title || '中央組裝檯'}】`,
+      detail: '原型組件已就位，還差最後組件即可啟動下一階段！',
+      actor: player.nickname,
+    });
   }
   return true;
 }
@@ -544,6 +580,12 @@ function handlePlayerInteract(room, player, ws) {
       player.holdingItem = node.itemId;
       room.solvedNodes.add(node.id);
       const proxyNote = roleMatch ? '' : '（單人／補位支援）';
+      setStoryBeat(room, {
+        badge: '關鍵零件入手！',
+        title: `${player.nickname} 取得【${node.itemLabel}】`,
+        detail: '正在將關鍵組件帶往中央組裝檯進行整合！',
+        actor: player.nickname,
+      });
       pushLog(room, `🔑 ${player.nickname} 拾取了【${node.itemLabel}】${proxyNote}！`, 'good');
       sendJson(ws, { type: 'toast', tone: 'good', text: `已取得「${node.itemLabel}」${proxyNote}！快帶往中央組裝檯！` });
       scheduleBroadcast(room);
@@ -613,6 +655,12 @@ function handlePlayerInteract(room, player, ws) {
           act: room.act,
           at: now,
         });
+        setStoryBeat(room, {
+          badge: '隱藏彩蛋發現！',
+          title: node.title,
+          detail: node.story || '解鎖賈伯斯創業史珍貴逸事與企管洞見！',
+          actor: player.nickname,
+        });
         pushLog(room, `🥚 ${player.nickname} 發現隱藏彩蛋【${node.title}】！`, 'egg');
       }
       sendJson(ws, {
@@ -631,6 +679,12 @@ function handlePlayerInteract(room, player, ws) {
         player.achievements.add(node.achId);
         if (firstTime) {
           applyMetricsDelta(room, { product: 2, survival: 2, team: 2 });
+          setStoryBeat(room, {
+            badge: '職能專屬支線達成',
+            title: node.title,
+            detail: node.story || '解鎖團隊關鍵職能覺醒成就！',
+            actor: player.nickname,
+          });
           pushLog(room, `⭐ ${player.nickname} 完成專屬支線【${node.title}】！`, 'good');
         }
         sendJson(ws, {
@@ -719,6 +773,12 @@ function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
         act: room.act,
         at: now,
       });
+      setStoryBeat(room, {
+        badge: node.unlocksGate ? '解答關鍵謎題・解鎖大門！' : '快問快答突破！',
+        title: node.title,
+        detail: node.story || node.successLog || '團隊解開關鍵商業與產品里程碑！',
+        actor: player.nickname,
+      });
       pushLog(room, `💡 ${player.nickname} 答對快問快答，開啟【${node.title}】！`, 'good');
       if (node.unlocksGate) {
         pushLog(room, '🚪 通往下一個區域的大門已解鎖！', 'act');
@@ -793,6 +853,12 @@ setInterval(() => {
             room.solvedNodes.add(node.id);
             if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
             applyMetricsDelta(room, node.metricsDelta);
+            setStoryBeat(room, {
+              badge: '多人集氣成功！',
+              title: node.title || '全員信念共振達成',
+              detail: node.successLog,
+              actor: holders.slice(0, 3).join('、'),
+            });
             pushLog(room, `⚡ ${node.successLog}`, 'act');
             room.chargeProgress[node.id] = { ms: node.holdSeconds * 1000, holders, required, done: true };
             changed = true;
@@ -874,6 +940,12 @@ setInterval(() => {
                 room.solvedNodes.add(n.id);
                 bot.lastActiveAt = now;
                 bot.lastInteractAt = now;
+                setStoryBeat(room, {
+                  badge: '隊友協力取得零件',
+                  title: `${bot.nickname} 取得【${n.itemLabel}】`,
+                  detail: '模擬隊友已攜帶核心組件前往組裝檯！',
+                  actor: bot.nickname,
+                });
                 pushLog(room, `🤖 ${bot.nickname} 協助拾取了【${n.itemLabel}】，正前往組裝檯！`, 'good');
                 changed = true;
               }
@@ -1343,6 +1415,11 @@ wss.on('connection', (ws) => {
       if (action === 'start_game') {
         room.phase = 'playing';
         room.actStartedAt = now;
+        setStoryBeat(room, {
+          badge: 'ACT 1 開幕',
+          title: '1976 年 Los Altos 車庫創業',
+          detail: '全班化身初代 Apple 團隊，尋找啟動藍圖與第一筆天使資金！',
+        });
         pushLog(room, '🎬 遊戲正式開始！歡迎來到 1976 年 Los Altos 車庫！', 'act');
         broadcastRoom(room, true);
         return;

@@ -70,6 +70,11 @@ export class StageRenderer {
 
   setState(state) {
     this.state = state;
+    const beat = state?.storyBeat;
+    if (beat?.id && beat.id !== this.lastBeatId) {
+      this.lastBeatId = beat.id;
+      this.lastBeatReceivedAt = Date.now();
+    }
   }
 
   start() {
@@ -683,12 +688,57 @@ export class StageRenderer {
     ctx.font = '700 13px "JetBrains Mono", monospace';
     ctx.fillText(`ROOM: ${this.state.code}`, W - 20, H - 18);
 
-    // 8. 若正在進行全班投票，於舞台中央覆蓋高對比投票卡片
+    // 8. 若正在進行全班投票，於舞台中央覆蓋高對比投票卡片；否則若剛發生劇情轉折，顯示電影級紀錄字幕卡
     if (this.state.phase === 'voting' && this.state.currentVote?.active) {
       this.drawVoteOverlay(ctx, W, H, now);
     } else if (this.state.phase === 'act_complete') {
       this.drawActCompleteOverlay(ctx, W, H);
+    } else if (this.state.storyBeat && this.lastBeatReceivedAt && now - this.lastBeatReceivedAt < 5600) {
+      this.drawStoryBeatBanner(ctx, W, H, this.state.storyBeat);
     }
+  }
+
+  drawStoryBeatBanner(ctx, W, H, beat) {
+    const cardW = 860;
+    const cardH = 98;
+    const cx = (W - cardW) / 2;
+    const cy = H - 158;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(246, 241, 231, 0.96)';
+    roundRect(ctx, cx, cy, cardW, cardH, 16);
+    ctx.fill();
+    ctx.strokeStyle = '#202326';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // 左側強調色條
+    ctx.fillStyle = '#F47742';
+    roundRect(ctx, cx + 12, cy + 12, 8, cardH - 24, 4);
+    ctx.fill();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#F47742';
+    ctx.font = '800 13px "PingFang TC", "Microsoft JhengHei", sans-serif';
+    ctx.fillText(beat.badge || '📜 劇情進展', cx + 32, cy + 27);
+
+    if (beat.actor) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#5F625F';
+      ctx.font = '700 13px "PingFang TC", "Microsoft JhengHei", sans-serif';
+      ctx.fillText(`觸發者：${beat.actor}`, cx + cardW - 22, cy + 27);
+    }
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#202326';
+    ctx.font = '900 20px "PingFang TC", "Microsoft JhengHei", sans-serif';
+    ctx.fillText(beat.title || '', cx + 32, cy + 54);
+
+    ctx.fillStyle = '#4A4E4D';
+    ctx.font = '500 14px "PingFang TC", "Microsoft JhengHei", sans-serif';
+    const lines = wrapTextLines(ctx, beat.detail || '', cardW - 56);
+    if (lines[0]) ctx.fillText(lines[0], cx + 32, cy + 80);
+    ctx.restore();
   }
 
   drawVoteOverlay(ctx, W, H, now) {

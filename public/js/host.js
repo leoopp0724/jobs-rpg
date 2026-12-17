@@ -40,6 +40,7 @@ let latestRoster = [];
 let hostKey = sessionStorage.getItem(`jobs_host_key_${ROOM_CODE}`) || '';
 let lastActSeen = 1;
 let lastPhaseSeen = 'lobby';
+let lastBeatIdSeen = '';
 let benchmarkTimer = null;
 let currentHostUser = null;
 let currentIdToken = '';
@@ -64,14 +65,35 @@ const recorder = new StageRecorder(canvas, audio, (st) => {
   const btnStart = document.getElementById('btnStartAndRecord');
   const btnTab = document.getElementById('btnTabFallback');
   const btnStop = document.getElementById('btnExportStop');
+  const btnMode = document.getElementById('btnRecMode');
+  const btnHold = document.getElementById('btnManualHold');
+
+  if (btnMode) {
+    btnMode.textContent = st.storyMode ? '🎞 模式：只錄劇情精華' : '📹 模式：全程實況';
+    btnMode.className = st.storyMode ? 'btn btn-sage' : 'btn';
+  }
+  if (btnHold) {
+    btnHold.disabled = !st.recording;
+    btnHold.textContent = st.manualHold ? '⏸ 結束手動補錄' : '⏺ 手動補錄';
+    btnHold.className = st.manualHold ? 'btn btn-danger' : 'btn';
+  }
+
   if (st.recording) {
-    recBadge.classList.add('is-recording');
-    recText.textContent = `REC ${formatClock(st.elapsedSec)} · ${st.segmentLabel} · ${formatBytes(st.bytesRecorded)}`;
+    if (st.paused) {
+      recBadge.classList.remove('is-recording');
+      recBadge.classList.add('is-paused');
+      recText.textContent = `⏸ 等待劇情中 (已錄 ${formatClock(st.elapsedSec)} · ${formatBytes(st.bytesRecorded)})`;
+    } else {
+      recBadge.classList.remove('is-paused');
+      recBadge.classList.add('is-recording');
+      const cueLabel = st.storyMode && st.currentCue ? ` · ${st.currentCue.slice(0, 10)}` : '';
+      recText.textContent = `REC ${formatClock(st.elapsedSec)} · ${st.segmentLabel}${cueLabel} · ${formatBytes(st.bytesRecorded)}`;
+    }
     btnStart.disabled = true;
     btnTab.disabled = true;
     btnStop.disabled = false;
   } else {
-    recBadge.classList.remove('is-recording');
+    recBadge.classList.remove('is-recording', 'is-paused');
     recText.textContent = '未錄影（就緒）';
     btnStart.disabled = false;
     btnTab.disabled = false;
@@ -124,6 +146,7 @@ const client = new RealtimeClient({
       renderer.setState(latestState);
       lastActSeen = latestState.act;
       lastPhaseSeen = latestState.phase;
+      lastBeatIdSeen = latestState.storyBeat?.id || '';
       renderRoster();
       updateAdminButtons();
       return;
@@ -140,23 +163,38 @@ const client = new RealtimeClient({
           audio.startBgm(latestState.act);
           audio.playSfx('act');
           if (recorder.recording) {
+            recorder.setPhaseHold(false, `第${latestState.act}幕開場`);
             recorder.rotateSegment(`第${latestState.act}幕`);
           }
         }
         if (latestState.phase !== lastPhaseSeen) {
           lastPhaseSeen = latestState.phase;
-          if (latestState.phase === 'voting') audio.playSfx('vote');
-          if (latestState.phase === 'ended') {
+          if (latestState.phase === 'voting') {
+            audio.playSfx('vote');
+            recorder.setPhaseHold(true, '全班投票決策');
+          } else if (latestState.phase === 'act_complete') {
+            recorder.setPhaseHold(true, '本幕結果出爐');
+          } else if (latestState.phase === 'playing') {
+            recorder.setPhaseHold(false, `第${latestState.act}幕開場`);
+          } else if (latestState.phase === 'ended') {
             audio.playSfx('ending');
+            recorder.setPhaseHold(true, '企管三維復盤結局');
             if (recorder.recording) {
               setTimeout(() => {
                 if (recorder.recording && latestState?.phase === 'ended') {
                   recorder.stopAndExport();
                 }
-              }, 6000);
+              }, 6500);
             }
           }
         }
+
+        const beat = latestState.storyBeat;
+        if (beat?.id && beat.id !== lastBeatIdSeen) {
+          lastBeatIdSeen = beat.id;
+          recorder.captureStoryBeat(5800, beat.title);
+        }
+
         if ((latestState.unlockedGates?.length || 0) > (prev.unlockedGates?.length || 0)) {
           audio.playSfx('unlock');
         }
@@ -397,6 +435,14 @@ document.getElementById('btnTabFallback').addEventListener('click', async () => 
 
 document.getElementById('btnExportStop').addEventListener('click', () => {
   recorder.stopAndExport();
+});
+
+document.getElementById('btnRecMode').addEventListener('click', () => {
+  recorder.setStoryMode(!recorder.storyMode);
+});
+
+document.getElementById('btnManualHold').addEventListener('click', () => {
+  recorder.toggleManualHold();
 });
 
 document.getElementById('btnFullscreen').addEventListener('click', () => {
