@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>賈伯斯互動 RPG 報告｜大螢幕主舞台 Host</title>
+  <meta name="description" content="STEVE JOBS: THE INNOVATION PARADOX — 企業管理個案報告第一組多人互動 RPG 投影主舞台與自動錄影系統" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23F6F1E7' stroke='%23202326' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='16' fill='%23F47742' stroke='%23202326' stroke-width='4'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body class="host-page">
+  <div class="host-shell">
+    <!-- 頂部控制列（在 Canvas 之外，絕不入鏡） -->
+    <header class="host-topbar">
+      <div class="brand-group">
+        <img class="ui-icon" src="/assets/icons/apple2_manual.png" alt="" style="width:26px;height:26px;" />
+        <h1>賈伯斯互動 RPG 主舞台</h1>
+        <span id="roomPill" class="room-pill">ROOM: JOBS01</span>
+        <span id="connPill" class="room-pill">連線中…</span>
+        <div id="recBadge" class="rec-badge">
+          <span class="rec-dot"></span>
+          <span id="recText">未錄影（就緒）</span>
+        </div>
+      </div>
+
+      <div class="toolbar-actions">
+        <button id="btnStartAndRecord" class="btn btn-primary"><img class="ui-icon-sm" src="/assets/icons/ui_camera.png" alt="" /> 開始遊戲並自動錄影</button>
+        <button id="btnRecMode" class="btn btn-sage">🎞 模式：只錄劇情精華</button>
+        <button id="btnManualHold" class="btn" disabled>⏺ 手動補錄</button>
+        <button id="btnTabFallback" class="btn">🖥 備選：分頁錄影</button>
+        <button id="btnExportStop" class="btn" disabled>💾 停止並下載錄影</button>
+        <button id="btnFullscreen" class="btn">⛶ 全螢幕投影</button>
+        <button id="btnCopyUrl" class="btn"><img class="ui-icon-sm" src="/assets/icons/iphone_prototype.png" alt="" /> 複製手機進房網址</button>
+        <button id="btnMuteSpeakers" class="btn">🔊 音效：開</button>
+        <button id="btnOpenSaves" class="btn"><img class="ui-icon-sm" src="/assets/icons/ui_savebook.png" alt="" /> 存檔／讀檔 (<span id="saveCountBadge">0</span>)</button>
+        <button id="btnNewRoom" class="btn">🆕 開新房間</button>
+        <button id="btnToggleSidebar" class="btn btn-blue">⚙ 隱形控制面板</button>
+      </div>
+    </header>
+
+    <!-- 若連到受限私人房間，提示並提供一鍵建新房 -->
+    <div id="hostLockBanner" class="recovery-banner" style="display: none; background:#FEEAE7; color:#9E2115;">
+      <span>🔒 目前連線為私人鎖定房間的唯讀檢視（無主持權限），請登入原主持帳號或建立新房間！</span>
+      <button id="btnBannerNewRoom" class="btn btn-primary btn-sm">🆕 立即建立新房間</button>
+    </div>
+
+    <!-- 異常中斷自動搶救提示條 -->
+    <div id="recoveryBanner" class="recovery-banner" style="display: none;">
+      <span id="recoveryText">💾 偵測到上次未匯出的錄影暫存檔！</span>
+      <div style="display:flex; gap:8px;">
+        <button id="btnRecoverDownload" class="btn btn-primary btn-sm">一鍵搶救下載</button>
+        <button id="btnRecoverClear" class="btn btn-sm">清除暫存</button>
+      </div>
+    </div>
+
+    <!-- 結局破關後：RPG 讀檔重走分支動作條（絕不遮擋主舞台，也不入鏡） -->
+    <div id="endingSaveBanner" class="ending-save-banner" style="display: none;">
+      <span><img class="ui-icon-sm" src="/assets/icons/ui_trophy.png" alt="" /> <strong>本輪劇情已完結！</strong> 像 RPG 一樣隨時讀檔重走別的歷史分支，或清除舊檔重來：</span>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button id="btnEndQuickLoadBranch" class="btn btn-primary btn-sm">⏪ 回到最近分支抉擇前</button>
+        <button id="btnEndOpenSaves" class="btn btn-blue btn-sm"><img class="ui-icon-sm" src="/assets/icons/ui_savebook.png" alt="" /> 開啟完整存檔簿讀檔</button>
+        <button id="btnEndResetRoom" class="btn btn-sm">🔄 重開第一幕新局</button>
+        <button id="btnEndClearSaves" class="btn btn-sm">🗑 清除全部存檔</button>
+      </div>
+    </div>
+
+    <main id="hostWorkspace" class="host-workspace">
+      <!-- 單一 1280×720 Canvas 主舞台（自動錄影唯一畫面來源） -->
+      <section class="stage-wrap">
+        <canvas id="stageCanvas" width="1280" height="720"></canvas>
+        <div class="stage-caption">
+          <span id="stageHint">提示：錄影只會擷取上方 1280×720 畫布與內建混音，右側管理面板不會入鏡。</span>
+          <span id="saveNotice" class="save-notice" style="display:none;"></span>
+          <span class="mono" id="recFormatInfo">格式偵測中…</span>
+        </div>
+      </section>
+
+      <!-- 主持人隱形控制面板（Canvas 外，絕不被錄進影片） -->
+      <aside id="adminSidebar" class="admin-sidebar">
+        <div class="admin-notice">
+          <strong>🛡 隱形主持控制台（絕不入鏡）</strong><br />
+          此面板不會出現在主舞台錄影畫面中。完整學號僅供您在此核對與除名，絕不顯示於大螢幕或影片。
+        </div>
+
+        <div class="panel-section">
+          <h2>👤 主持人帳號與場次紀錄</h2>
+          <div id="hostAuthRow" style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+            <span id="hostAuthLabel" style="font-size:0.8rem; color:var(--ink-muted);">尚未登入主持帳號</span>
+            <button id="btnHostSignIn" class="btn btn-sm btn-blue">Sign in with Google</button>
+          </div>
+          <div id="authFallbackWrap" style="display:none; font-size:0.78rem;">
+            <a id="authFallbackLink" href="#" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>
+          </div>
+          <div class="btn-grid">
+            <button id="btnSaveSession" class="btn btn-sm btn-sage">💾 保存本場復盤紀錄</button>
+            <button id="btnTogglePublic" class="btn btn-sm">🌐 分享設定：私人</button>
+          </div>
+          <div id="savedSessionsList" style="display:flex; flex-direction:column; gap:5px; font-size:0.78rem;"></div>
+        </div>
+
+        <div class="panel-section">
+          <h2><img class="ui-icon-sm" src="/assets/icons/ui_camera.png" alt="" /> 流程推進與救場逃生鈕</h2>
+          <div class="btn-grid">
+            <button id="btnLockJoin" class="btn btn-sm">🔒 鎖定進房</button>
+            <button id="btnReissueKey" class="btn btn-sm btn-sage">🗝 補發鑰匙／解門</button>
+            <button id="btnOpenVote" class="btn btn-sm btn-blue">🗳 開啟／結算投票</button>
+            <button id="btnNextAct" class="btn btn-sm btn-primary">⏭ 下一幕＋分段存檔</button>
+            <button id="btnResetRoom" class="btn btn-sm">🔄 重開新局</button>
+            <button id="btnRecBenchmark" class="btn btn-sm">🧪 錄影壓力測試</button>
+          </div>
+          <div id="hostCutsceneControls" class="btn-grid" style="display:none; margin-top:6px;">
+            <button id="btnCsNext" class="btn btn-sm btn-blue">⏭ 下一句字幕</button>
+            <button id="btnCsSkip" class="btn btn-sm btn-sage">⏩ 跳過過場動畫</button>
+          </div>
+          <div id="hostBattleControls" class="btn-grid" style="display:none; margin-top:6px;">
+            <button id="btnBattleResolve" class="btn btn-sm btn-primary">⚡ 立即結算本回合</button>
+            <button id="btnBattleWin" class="btn btn-sm btn-sage">🏆 談判戰速通</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <h2><img class="ui-icon-sm" src="/assets/icons/ui_savebook.png" alt="" /> RPG 分支存檔與讀檔（<span id="sidebarSaveCount">0</span>）</h2>
+          <div style="font-size:0.76rem; color:var(--ink-muted); line-height:1.4;">
+            到達新幕起點、開門機關、投票抉擇點與結局時自動存檔；完局後可隨時讀檔重選路線。
+          </div>
+          <div class="btn-grid">
+            <button id="btnManualSave" class="btn btn-sm btn-sage">📌 立即手動存檔</button>
+            <button id="btnSidebarOpenSaves" class="btn btn-sm btn-blue">📂 全部存檔簿</button>
+          </div>
+          <button id="btnClearAllSaves" class="btn btn-sm">🗑 清除全部存檔</button>
+          <div id="sidebarSaveList" class="save-sidebar-list"></div>
+        </div>
+
+        <div class="panel-section">
+          <h2><img class="ui-icon-sm" src="/assets/icons/ui_chat.png" alt="" /> 全班聊天公評與表情貼控管</h2>
+          <div class="btn-grid">
+            <button id="btnToggleStageChat" class="btn btn-sm btn-sage">📺 舞台彈幕：開</button>
+            <button id="btnToggleChatMute" class="btn btn-sm">💬 公頻發言：開放</button>
+          </div>
+          <div id="hostStickerRow" class="sticker-grid"></div>
+          <div id="hostChatList" class="chat-feed-list" style="max-height:155px;"></div>
+          <div class="chat-input-row">
+            <input id="inHostChat" class="input-text" maxlength="60" placeholder="以主持人身分發送公評…" autocomplete="off" />
+            <button id="btnHostChatSend" class="btn btn-sm btn-primary" style="white-space:nowrap;">發言</button>
+          </div>
+          <button id="btnClearChat" class="btn btn-sm">🧹 清空現場公評與貼圖</button>
+        </div>
+
+        <div class="panel-section">
+          <h2>🤖 教室多人壓測與預演模擬</h2>
+          <div class="btn-grid">
+            <button id="btnSpawn8" class="btn btn-sm">+8 位模擬同學</button>
+            <button id="btnSpawn30" class="btn btn-sm">+30 位壓測人數</button>
+          </div>
+          <button id="btnClearBots" class="btn btn-sm">🧹 清除模擬同學</button>
+        </div>
+
+        <div class="panel-section">
+          <h2>👥 學生名單與防惡搞管理（<span id="rosterCount">0</span>）</h2>
+          <input id="rosterSearch" class="input-text" type="search" placeholder="搜尋 4 字暱稱或學號…" />
+          <div id="rosterList" class="roster-list"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- RPG 分歧存檔／讀檔紀錄簿彈窗（在 Canvas 外，不入鏡） -->
+  <div id="saveModal" class="modal-backdrop hidden">
+    <div class="modal-card save-modal-card">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+        <div>
+          <h2 style="margin:0; font-size:1.12rem;">💾 RPG 分歧存檔與讀檔紀錄簿</h2>
+          <p style="margin:3px 0 0; font-size:0.8rem; color:var(--ink-muted);">
+            每到新幕起點、關鍵突破或重大分支投票點皆會自動存檔。可隨時讀檔跳回該分支體驗不同路線，或單獨／全部清除。
+          </p>
+        </div>
+        <button id="btnSaveModalClose" class="btn btn-sm">✖ 關閉</button>
+      </div>
+
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="btnModalManualSave" class="btn btn-sm btn-sage">📌 手動存一格</button>
+          <button id="btnModalClearAll" class="btn btn-sm btn-danger">🗑 清除全部存檔</button>
+        </div>
+        <span id="modalSaveStats" class="mono" style="font-size:0.78rem; color:var(--ink-muted);">共 0 個紀錄點</span>
+      </div>
+
+      <div id="modalSaveEmpty" style="padding:26px 14px; text-align:center; background:var(--bg); border:1.5px dashed var(--ink); border-radius:12px; color:var(--ink-muted); font-size:0.86rem;">
+        目前還沒有任何存檔！按下「🎬 開始遊戲並自動錄影」進入第一幕，或點上方「📌 手動存一格」即可建立 RPG 存檔。
+      </div>
+      <div id="modalSaveList" class="save-modal-list"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/js/host.js"></script>
+</body>
+</html>

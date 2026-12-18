@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "GameSession": {
+      "title": "GameSession",
+      "description": "Completed classroom Steve Jobs RPG session summary and 3D management debrief metrics.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "Room code for the session",
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9_-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the host who saved or owns this session",
+          "maxLength": 128
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the anonymized debrief summary is viewable by signed-in viewers"
+        },
+        "endingId": {
+          "type": "string",
+          "description": "Resolved ending identifier",
+          "maxLength": 64
+        },
+        "endingTitle": {
+          "type": "string",
+          "description": "Resolved ending title",
+          "maxLength": 120
+        },
+        "metrics": {
+          "type": "object",
+          "description": "Three-dimensional management metrics (product, survival, team)"
+        },
+        "playerCount": {
+          "type": "number",
+          "description": "Number of participants in the session"
+        },
+        "discoverers": {
+          "type": "array",
+          "description": "Short 4-char nicknames and discovery titles (no student IDs)"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Server timestamp of session completion"
+        }
+      },
+      "required": ["roomCode", "ownerId", "isPublic", "endingId", "endingTitle", "metrics", "playerCount", "createdAt"]
+    },
+    "UserAchievement": {
+      "title": "UserAchievement",
+      "description": "Personal Steve Jobs RPG role achievements saved by a signed-in student.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching document ID",
+          "maxLength": 128
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Short nickname up to 4 characters",
+          "maxLength": 16
+        },
+        "role": {
+          "type": "string",
+          "description": "Role identifier (hardware, design, strategy, ops)",
+          "maxLength": 32
+        },
+        "achievements": {
+          "type": "array",
+          "description": "Unlocked achievement IDs"
+        },
+        "eggsFound": {
+          "type": "array",
+          "description": "Discovered Easter egg IDs"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update timestamp"
+        }
+      },
+      "required": ["uid", "nickname", "role", "achievements", "eggsFound", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/sessions/{sessionId}": {
+      "schema": "GameSession",
+      "description": "Server-written classroom RPG session debrief cards; readable by owner or when isPublic is true."
+    },
+    "/user_achievements/{userId}": {
+      "schema": "UserAchievement",
+      "description": "Signed-in student personal achievements and Easter egg progress."
+    }
+  }
+}

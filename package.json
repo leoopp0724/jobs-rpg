@@ -1,0 +1,19 @@
+{
+  "name": "jobs-rpg",
+  "version": "1.0.0",
+  "description": "賈伯斯互動 RPG 報告網站｜大螢幕 Canvas 自動錄影 Host ＋ 手機掃碼 5×5 迷霧 Controller",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test:stress": "node scripts/stress-test.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.7.0",
+    "qrcode-generator": "^2.0.4",
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
