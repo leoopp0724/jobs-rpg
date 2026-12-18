@@ -33,9 +33,16 @@
         <button id="btnCopyUrl" class="btn"><img class="ui-icon-sm" src="/assets/icons/iphone_prototype.png" alt="" /> 複製手機進房網址</button>
         <button id="btnMuteSpeakers" class="btn">🔊 音效：開</button>
         <button id="btnOpenSaves" class="btn"><img class="ui-icon-sm" src="/assets/icons/ui_savebook.png" alt="" /> 存檔／讀檔 (<span id="saveCountBadge">0</span>)</button>
+        <button id="btnNewRoom" class="btn">🆕 開新房間</button>
         <button id="btnToggleSidebar" class="btn btn-blue">⚙ 隱形控制面板</button>
       </div>
     </header>
+
+    <!-- 若連到受限私人房間，提示並提供一鍵建新房 -->
+    <div id="hostLockBanner" class="recovery-banner" style="display: none; background:#FEEAE7; color:#9E2115;">
+      <span>🔒 目前連線為私人鎖定房間的唯讀檢視（無主持權限），請登入原主持帳號或建立新房間！</span>
+      <button id="btnBannerNewRoom" class="btn btn-primary btn-sm">🆕 立即建立新房間</button>
+    </div>
 
     <!-- 異常中斷自動搶救提示條 -->
     <div id="recoveryBanner" class="recovery-banner" style="display: none;">

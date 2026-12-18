@@ -37,7 +37,8 @@ recFormatInfo.textContent = `錄影編碼：${detectedFmt.mimeType || '瀏覽器
 
 let latestState = null;
 let latestRoster = [];
-let hostKey = sessionStorage.getItem(`jobs_host_key_${ROOM_CODE}`) || '';
+let hostKey = localStorage.getItem(`jobs_host_key_${ROOM_CODE}`) || sessionStorage.getItem(`jobs_host_key_${ROOM_CODE}`) || '';
+let isAuthenticatedHost = true;
 let lastActSeen = 1;
 let lastPhaseSeen = 'lobby';
 let lastBeatIdSeen = '';
@@ -144,8 +145,12 @@ const client = new RealtimeClient({
     if (msg.type === 'host_ready') {
       if (msg.hostKey) {
         hostKey = msg.hostKey;
+        localStorage.setItem(`jobs_host_key_${ROOM_CODE}`, hostKey);
         sessionStorage.setItem(`jobs_host_key_${ROOM_CODE}`, hostKey);
       }
+      isAuthenticatedHost = msg.isAuthenticatedHost !== false;
+      const lockBanner = document.getElementById('hostLockBanner');
+      if (lockBanner) lockBanner.style.display = isAuthenticatedHost ? 'none' : 'flex';
       latestState = msg.state;
       latestRoster = msg.roster || [];
       renderer.setState(latestState);
@@ -159,6 +164,13 @@ const client = new RealtimeClient({
       }
       renderRoster();
       updateAdminButtons();
+      return;
+    }
+
+    if (msg.type === 'host_error' && msg.reason) {
+      const lockBanner = document.getElementById('hostLockBanner');
+      if (lockBanner) lockBanner.style.display = 'flex';
+      showSaveNotice(msg.reason);
       return;
     }
 
@@ -514,21 +526,34 @@ document.getElementById('rosterList').addEventListener('change', (e) => {
 });
 
 document.getElementById('btnStartAndRecord').addEventListener('click', async () => {
-  audio.ensureInit();
-  audio.playSfx('startup');
-  audio.startBgm(latestState?.act || 1);
-  const ok = await recorder.startCanvasRecording(`第${latestState?.act || 1}幕`);
+  try {
+    audio.ensureInit();
+    audio.playSfx('startup');
+    audio.startBgm(latestState?.act || 1);
+  } catch {
+    // ignore audio block
+  }
+  let ok = false;
+  try {
+    ok = await recorder.startCanvasRecording(`第${latestState?.act || 1}幕`);
+  } catch {
+    ok = false;
+  }
   if (ok || !latestState || latestState.phase === 'lobby') {
     sendAdmin('start_game');
   }
 });
 
 document.getElementById('btnTabFallback').addEventListener('click', async () => {
-  audio.ensureInit();
-  audio.playSfx('startup');
-  audio.startBgm(latestState?.act || 1);
+  try {
+    audio.ensureInit();
+    audio.playSfx('startup');
+    audio.startBgm(latestState?.act || 1);
+  } catch {
+    // ignore
+  }
   const ok = await recorder.startTabFallbackRecording(`第${latestState?.act || 1}幕`);
-  if (ok && latestState?.phase === 'lobby') {
+  if (ok && (!latestState || latestState.phase === 'lobby')) {
     sendAdmin('start_game');
   }
 });
@@ -553,14 +578,38 @@ document.getElementById('btnFullscreen').addEventListener('click', () => {
   }
 });
 
-document.getElementById('btnCopyUrl').addEventListener('click', async () => {
+document.getElementById('btnCopyUrl').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
   try {
     await navigator.clipboard.writeText(JOIN_URL);
-    alert(`已複製手機進房網址：\n${JOIN_URL}`);
+    showSaveNotice(`📋 已複製手機進房網址：${JOIN_URL}`);
+    const origHtml = btn.dataset.origHtml || btn.innerHTML;
+    btn.dataset.origHtml = origHtml;
+    btn.textContent = '✅ 已複製手機網址';
+    setTimeout(() => { btn.innerHTML = origHtml; }, 2200);
   } catch {
     prompt('請複製下方手機進房網址：', JOIN_URL);
   }
 });
+
+async function createAndOpenNewRoom() {
+  try {
+    const res = await fetch('/api/room/create', { method: 'POST' });
+    const data = await res.json();
+    if (data?.code) {
+      if (data.hostKey) {
+        localStorage.setItem(`jobs_host_key_${data.code}`, data.hostKey);
+        sessionStorage.setItem(`jobs_host_key_${data.code}`, data.hostKey);
+      }
+      location.href = `/?room=${encodeURIComponent(data.code)}`;
+    }
+  } catch {
+    showSaveNotice('建立新房間失敗，請檢查網路連線');
+  }
+}
+
+document.getElementById('btnNewRoom')?.addEventListener('click', createAndOpenNewRoom);
+document.getElementById('btnBannerNewRoom')?.addEventListener('click', createAndOpenNewRoom);
 
 document.getElementById('btnMuteSpeakers').addEventListener('click', (e) => {
   audio.setSpeakerMute(!audio.mutedSpeakers);
@@ -582,8 +631,25 @@ document.getElementById('btnCsNext')?.addEventListener('click', () => sendAdmin(
 document.getElementById('btnCsSkip')?.addEventListener('click', () => sendAdmin('skip_cutscene'));
 document.getElementById('btnBattleResolve')?.addEventListener('click', () => sendAdmin('resolve_battle'));
 document.getElementById('btnBattleWin')?.addEventListener('click', () => sendAdmin('resolve_battle', { forceVictory: true }));
-document.getElementById('btnResetRoom').addEventListener('click', () => {
-  if (confirm('確定要重開新的一局並回到第 1 幕嗎？')) sendAdmin('reset_room');
+
+let resetArmTimer = null;
+document.getElementById('btnResetRoom').addEventListener('click', (e) => {
+  const btn = e.currentTarget;
+  if (btn.dataset.armed === '1') {
+    clearTimeout(resetArmTimer);
+    delete btn.dataset.armed;
+    btn.textContent = '🔄 重開新局';
+    sendAdmin('reset_room');
+    showSaveNotice('🔄 已重開第 1 幕新局！');
+    return;
+  }
+  btn.dataset.armed = '1';
+  btn.textContent = '⚠ 再按確認重開';
+  clearTimeout(resetArmTimer);
+  resetArmTimer = setTimeout(() => {
+    delete btn.dataset.armed;
+    btn.textContent = '🔄 重開新局';
+  }, 4000);
 });
 document.getElementById('btnSpawn8').addEventListener('click', () => sendAdmin('spawn_bots', { count: 8 }));
 document.getElementById('btnSpawn30').addEventListener('click', () => sendAdmin('spawn_bots', { count: 30 }));

@@ -2045,12 +2045,14 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({ error: '找不到該場次房間' }));
         return;
       }
-      if (room.ownerUid && room.ownerUid !== decoded.uid) {
+      if (code !== 'JOBS01' && room.ownerUid && room.ownerUid !== decoded.uid) {
         res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: '無權保存其他主持人的場次紀錄' }));
         return;
       }
-      room.ownerUid = room.ownerUid || decoded.uid;
+      if (code !== 'JOBS01') {
+        room.ownerUid = room.ownerUid || decoded.uid;
+      }
       const saved = await saveSessionToFirestore(room, decoded.uid, Boolean(body.isPublic));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: true, session: saved }));
@@ -2102,7 +2104,7 @@ wss.on('connection', (ws) => {
     }
     const now = Date.now();
 
-    // 1. Host 連線或建立房間（支援 Firebase Auth ID Token 驗證綁定主持人）
+    // 1. Host 連線或建立房間（預設公開教學房 JOBS01 永不鎖死電腦主持面板；私人房支援 Firebase Auth 與 hostKey 雙重驗證）
     if (msg.type === 'host_connect') {
       const code = String(msg.roomCode || 'JOBS01').toUpperCase();
       let room = rooms.get(code);
@@ -2116,24 +2118,30 @@ wss.on('connection', (ws) => {
         try {
           const decoded = await adminAuth.verifyIdToken(String(msg.idToken));
           ws.authUid = decoded.uid;
-          if (!room.ownerUid) {
-            room.ownerUid = decoded.uid;
-          }
-          if (room.ownerUid === decoded.uid) {
+          if (room.code !== 'JOBS01') {
+            if (!room.ownerUid) room.ownerUid = decoded.uid;
+            if (room.ownerUid === decoded.uid) ws.isAuthenticatedHost = true;
+          } else {
             ws.isAuthenticatedHost = true;
           }
         } catch {
-          // fallback below if not owner-locked
+          // fallback below
         }
       }
-      if (!room.ownerUid && (!msg.hostKey || msg.hostKey === room.hostKey || room.code === 'JOBS01')) {
+      if (room.code === 'JOBS01') {
+        room.ownerUid = null;
+        ws.isAuthenticatedHost = true;
+      } else if (msg.hostKey && msg.hostKey === room.hostKey) {
+        ws.isAuthenticatedHost = true;
+      } else if (!room.ownerUid && !msg.hostKey) {
         ws.isAuthenticatedHost = true;
       }
 
       sendJson(ws, {
         type: 'host_ready',
         roomCode: room.code,
-        hostKey: room.hostKey,
+        hostKey: ws.isAuthenticatedHost ? room.hostKey : '',
+        isAuthenticatedHost: Boolean(ws.isAuthenticatedHost),
         ownerBound: Boolean(room.ownerUid),
         state: buildPublicRoomState(room),
         roster: ws.isAuthenticatedHost ? buildAdminRoster(room) : [],
@@ -2552,7 +2560,14 @@ wss.on('connection', (ws) => {
     }
 
     // 7. 主持人隱形控制面板指令（僅限已驗證 Host，不封 IP）
-    if (msg.type === 'admin_action' && ws.isAuthenticatedHost && ws.roomCode) {
+    if (msg.type === 'admin_action' && ws.roomCode) {
+      if (!ws.isAuthenticatedHost) {
+        sendJson(ws, {
+          type: 'host_error',
+          reason: '此房間目前已鎖定給原主持人帳號，請登入原帳號或點上方「🆕 開新房間」。',
+        });
+        return;
+      }
       const room = rooms.get(ws.roomCode);
       if (!room) return;
       const action = msg.action;

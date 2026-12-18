@@ -263,7 +263,9 @@ button, input, select {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: calc(100vh - 96px);
+  max-height: calc(100vh - 135px);
+  position: sticky;
+  top: 10px;
   overflow-y: auto;
 }
 

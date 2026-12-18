@@ -276,33 +276,39 @@ export class StageRecorder {
   async startCanvasRecording(segmentLabel = '第1幕') {
     if (this.recording) return true;
     if (typeof this.canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
-      this.emitStatus({ error: '目前瀏覽器不支援 Canvas 自動錄影，請改用 Chromium（Chrome / Edge）或備選分頁錄影。' });
+      this.emitStatus({ error: '目前瀏覽器不支援 Canvas 自動錄影，遊戲仍可正常進行（建議改用 Chrome / Edge）。' });
       return false;
     }
 
-    this.mode = 'canvas';
-    this.sessionId = 'rec_' + Date.now();
-    this.segmentIndex = 1;
-    this.segmentLabel = segmentLabel;
-    this.startedAt = Date.now();
-    this.activeMs = 0;
-    this.lastResumeAt = Date.now();
-    this.paused = false;
-    this.bytesRecorded = 0;
-    this.format = pickSupportedMimeType();
+    try {
+      this.mode = 'canvas';
+      this.sessionId = 'rec_' + Date.now();
+      this.segmentIndex = 1;
+      this.segmentLabel = segmentLabel;
+      this.startedAt = Date.now();
+      this.activeMs = 0;
+      this.lastResumeAt = Date.now();
+      this.paused = false;
+      this.bytesRecorded = 0;
+      this.format = pickSupportedMimeType();
 
-    const videoStream = this.canvas.captureStream(20);
-    const tracks = [...videoStream.getVideoTracks()];
-    const audioStream = this.audioEngine?.getRecordStream();
-    if (audioStream) {
-      tracks.push(...audioStream.getAudioTracks());
+      const videoStream = this.canvas.captureStream(20);
+      const tracks = [...videoStream.getVideoTracks()];
+      const audioStream = this.audioEngine?.getRecordStream();
+      if (audioStream) {
+        tracks.push(...audioStream.getAudioTracks());
+      }
+      this.stream = new MediaStream(tracks);
+      const started = this._startSegmentRecorder();
+      if (started && this.storyMode) {
+        this.captureStoryBeat(5800, '開場揭幕');
+      }
+      return started;
+    } catch (err) {
+      this.recording = false;
+      this.emitStatus({ error: '瀏覽器錄影初始化失敗，已略過錄影直接開局：' + (err?.message || '不支援的串流格式') });
+      return false;
     }
-    this.stream = new MediaStream(tracks);
-    const started = this._startSegmentRecorder();
-    if (started && this.storyMode) {
-      this.captureStoryBeat(5800, '開場揭幕');
-    }
-    return started;
   }
 
   async startTabFallbackRecording(segmentLabel = '第1幕') {
@@ -350,7 +356,13 @@ export class StageRecorder {
     try {
       this.recorder = new MediaRecorder(this.stream, options);
     } catch {
-      this.recorder = new MediaRecorder(this.stream);
+      try {
+        this.recorder = new MediaRecorder(this.stream);
+      } catch (err) {
+        this.recording = false;
+        this.emitStatus({ error: 'MediaRecorder 無法啟動：' + (err?.message || '請改用 Chrome/Edge') });
+        return false;
+      }
     }
 
     const segIdx = this.segmentIndex;
