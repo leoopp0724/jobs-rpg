@@ -1,0 +1,713 @@
+// V4 手機端整合模組：Minecraft 操控首人稱切換、NPC AI 雙軌心理戰、企業私訊+📍傳定位、槓桿突破(0.000001%)、簡明股市與法規合作、leoopp 開發者面板
+import {
+  ROLES,
+  ITEMS,
+  LEVERAGE_TIERS,
+  STOCK_MARKETS,
+  CORPORATE_LAWS,
+  AUTHORITIES,
+  NPC_PUBLIC_CAST,
+  NPC_QUICK_OPTIONS,
+} from './game-data.js';
+import { FirstPersonEngine } from './mobile-fp.js';
+
+export function initMobileV4(ctxHooks) {
+  const {
+    getClient,
+    getState,
+    getMyUid,
+    sendMove,
+    showToast,
+    openStoryModal,
+    escapeHtml,
+  } = ctxHooks;
+
+  let fpEngine = null;
+  let activeTab = 'npc';
+  let selectedNpcId = 'board';
+  let selectedDmTarget = 'all';
+  let selectedCoopTarget = '';
+  let useClassicGrid = false;
+  let dmInbox = [];
+  let devSecrets = [];
+  let npcChatsLocal = {};
+  let lastTrainBanner = '';
+
+  // 自動補助 leoopp 登入暱稱
+  const studentIn = document.getElementById('inStudentId');
+  const nickIn = document.getElementById('inNickname');
+  if (studentIn && nickIn) {
+    studentIn.addEventListener('input', () => {
+      if (studentIn.value.trim().toLowerCase() === 'leoopp' && !nickIn.value.trim()) {
+        nickIn.value = '作者';
+      }
+    });
+  }
+
+  // 在手機主控區最上方掛載【Minecraft 第一人稱視窗 ＋ 操控鍵】及【V4 企業功能分頁】
+  function ensureV4Dom() {
+    const playSec = document.getElementById('playSection');
+    const fogCard = document.getElementById('fogCard');
+    if (!playSec || document.getElementById('fpViewportSection')) return;
+
+    // 1. 第一人稱實景視窗＋Minecraft PE 觸控按鍵
+    const fpSec = document.createElement('div');
+    fpSec.id = 'fpViewportSection';
+    fpSec.className = 'card fp-viewport-section';
+    fpSec.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
+        <div style="font-size:0.78rem; font-weight:800; color:var(--ink);">👁 第一人稱實景視角 <span style="font-weight:500; color:var(--ink-muted);">（滑動畫面轉頭 · 左鍵走位）</span></div>
+        <button id="btnToggleFogView" type="button" class="btn btn-sm" style="padding:3px 9px; font-size:0.7rem;">🗺 切換 5×5 平面圖</button>
+      </div>
+      <div class="fp-stage-wrap" id="fpStageWrap">
+        <canvas id="fpCanvas" width="760" height="440" class="fp-canvas"></canvas>
+        <!-- Minecraft PE 左手半透明十字鍵 -->
+        <div class="mc-dpad" id="mcDpad">
+          <button type="button" class="mc-key mc-up" data-mc-fwd="1" data-mc-str="0" aria-label="前進">▲</button>
+          <button type="button" class="mc-key mc-left" data-mc-fwd="0" data-mc-str="-1" aria-label="左移">◀</button>
+          <button type="button" class="mc-key mc-mid" id="btnMcInteractCenter" aria-label="互動">●</button>
+          <button type="button" class="mc-key mc-right" data-mc-fwd="0" data-mc-str="1" aria-label="右移">▶</button>
+          <button type="button" class="mc-key mc-down" data-mc-fwd="-1" data-mc-str="0" aria-label="後退">▼</button>
+        </div>
+        <!-- Minecraft PE 右手轉頭與快捷互動按鈕 -->
+        <div class="mc-right-pad">
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="mc-turn-btn" id="btnMcTurnLeft" title="向左轉 45°">↺</button>
+            <button type="button" class="mc-turn-btn" id="btnMcTurnRight" title="向右轉 45°">↻</button>
+          </div>
+          <button type="button" class="mc-act-btn" id="btnMcInteract">🖐 互動 / 對話</button>
+          <button type="button" class="mc-act-btn mc-pin-btn" id="btnMcQuickPin">📍 傳目前定位</button>
+        </div>
+      </div>
+    `;
+
+    if (fogCard && fogCard.parentNode) {
+      fogCard.parentNode.insertBefore(fpSec, fogCard);
+    } else {
+      playSec.prepend(fpSec);
+    }
+
+    // 2. V4 個人商業資產狀態列 + 分頁功能區（NPC 博弈 / 訊息傳定位 / 突破股市合作 / leoopp 測試）
+    const deck = document.createElement('div');
+    deck.id = 'v4MobileDeck';
+    deck.className = 'card v4-deck';
+    deck.innerHTML = `
+      <div id="v4CorpHud" class="v4-corp-hud"></div>
+      <div class="v4-tabs" id="v4TabsBar">
+        <button type="button" class="v4-tab-btn is-active" data-v4tab="npc">🗣️ NPC博弈</button>
+        <button type="button" class="v4-tab-btn" data-v4tab="msg">📍 訊息定位</button>
+        <button type="button" class="v4-tab-btn" data-v4tab="market">📈 突破/股/合作</button>
+        <button type="button" class="v4-tab-btn hidden" id="v4TabBtnDev" data-v4tab="dev">🛠️ leoopp</button>
+      </div>
+      <div id="v4PanelNpc" class="v4-panel"></div>
+      <div id="v4PanelMsg" class="v4-panel hidden"></div>
+      <div id="v4PanelMarket" class="v4-panel hidden"></div>
+      <div id="v4PanelDev" class="v4-panel hidden"></div>
+    `;
+
+    const actionCard = document.getElementById('actionCard');
+    if (actionCard && actionCard.parentNode) {
+      actionCard.parentNode.insertBefore(deck, actionCard);
+    } else {
+      playSec.appendChild(deck);
+    }
+
+    // 初始化 FirstPersonEngine
+    const fpCanvas = document.getElementById('fpCanvas');
+    fpEngine = new FirstPersonEngine({
+      canvas: fpCanvas,
+      getState,
+      getMyUid,
+      onMove: (dc, dr, yaw) => {
+        getClient()?.send({ type: 'player_move', dc, dr, yaw });
+      },
+      onTurn: (yaw) => {
+        getClient()?.send({ type: 'player_turn', yaw });
+      },
+      onInteract: () => {
+        getClient()?.send({ type: 'player_interact' });
+      },
+      onOpenNpcChat: (npcId) => {
+        selectedNpcId = npcId;
+        switchTab('npc');
+        renderV4Panels(true);
+        getClient()?.send({ type: 'player_interact' });
+        showToast(`已對準【${NPC_PUBLIC_CAST[npcId]?.name || npcId}】，下方可直接選項或自己打字對話！`, 'good');
+      },
+    });
+
+    bindMinecraftControls();
+    bindTabs();
+  }
+
+  function bindMinecraftControls() {
+    const mcDpad = document.getElementById('mcDpad');
+    if (mcDpad) {
+      let holdTimer = null;
+      const stopHold = () => {
+        clearInterval(holdTimer);
+        holdTimer = null;
+      };
+      mcDpad.querySelectorAll('button[data-mc-fwd]').forEach((btn) => {
+        const fwd = Number(btn.dataset.mcFwd || 0);
+        const str = Number(btn.dataset.mcStr || 0);
+        const fire = () => fpEngine?.stepRelative(fwd, str);
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          fire();
+          stopHold();
+          holdTimer = setInterval(fire, 530);
+        });
+        btn.addEventListener('pointerup', stopHold);
+        btn.addEventListener('pointercancel', stopHold);
+        btn.addEventListener('pointerleave', stopHold);
+      });
+    }
+
+    document.getElementById('btnMcInteractCenter')?.addEventListener('click', () => {
+      if (fpEngine?.currentTarget) fpEngine.triggerTargetAction(fpEngine.currentTarget);
+      else getClient()?.send({ type: 'player_interact' });
+    });
+    document.getElementById('btnMcInteract')?.addEventListener('click', () => {
+      if (fpEngine?.currentTarget) fpEngine.triggerTargetAction(fpEngine.currentTarget);
+      else getClient()?.send({ type: 'player_interact' });
+    });
+    document.getElementById('btnMcTurnLeft')?.addEventListener('click', () => fpEngine?.turnBy(-Math.PI / 4));
+    document.getElementById('btnMcTurnRight')?.addEventListener('click', () => fpEngine?.turnBy(Math.PI / 4));
+    document.getElementById('btnMcQuickPin')?.addEventListener('click', () => {
+      getClient()?.send({ type: 'player_send_dm', toUid: selectedDmTarget || 'all', shareLocation: true });
+      switchTab('msg');
+      renderV4Panels(true);
+      showToast('📍 已將你目前衛星位置分享至企業訊息！', 'good');
+    });
+
+    document.getElementById('btnToggleFogView')?.addEventListener('click', () => {
+      useClassicGrid = !useClassicGrid;
+      const fogCard = document.getElementById('fogCard');
+      const exploreCtrl = document.getElementById('exploreControls');
+      const fpWrap = document.getElementById('fpStageWrap');
+      if (fpWrap) fpWrap.classList.toggle('hidden', useClassicGrid);
+      if (fogCard) fogCard.classList.toggle('v4-hidden-classic', !useClassicGrid);
+      if (exploreCtrl) exploreCtrl.classList.toggle('v4-hidden-classic', !useClassicGrid);
+      const btn = document.getElementById('btnToggleFogView');
+      if (btn) btn.textContent = useClassicGrid ? '👁 切回第一人稱' : '🗺 切換 5×5 平面圖';
+    });
+
+    // 預設隱藏舊的平面小格子＆十字鍵（點上方按鈕可切回），聚焦乾淨 Minecraft 第一人稱
+    document.getElementById('fogCard')?.classList.add('v4-hidden-classic');
+    document.getElementById('exploreControls')?.classList.add('v4-hidden-classic');
+  }
+
+  function switchTab(tabId) {
+    activeTab = tabId;
+    document.querySelectorAll('#v4TabsBar .v4-tab-btn').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.v4tab === tabId);
+    });
+    document.getElementById('v4PanelNpc')?.classList.toggle('hidden', tabId !== 'npc');
+    document.getElementById('v4PanelMsg')?.classList.toggle('hidden', tabId !== 'msg');
+    document.getElementById('v4PanelMarket')?.classList.toggle('hidden', tabId !== 'market');
+    document.getElementById('v4PanelDev')?.classList.toggle('hidden', tabId !== 'dev');
+  }
+
+  function bindTabs() {
+    document.getElementById('v4TabsBar')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-v4tab]');
+      if (!btn) return;
+      switchTab(btn.dataset.v4tab);
+      renderV4Panels();
+    });
+  }
+
+  function renderCorpHud(state, me) {
+    const hud = document.getElementById('v4CorpHud');
+    if (!hud || !me) return;
+    const tier = LEVERAGE_TIERS[Math.min(10, Math.max(0, me.leverageLevel || 0))];
+    const auth = me.authority ? AUTHORITIES[me.authority] : null;
+    const immBadge = state.miracleTriggered
+      ? '<span class="v4-pill gold">🌟 5分前奇蹟</span>'
+      : state.immunityActive
+      ? '<span class="v4-pill red">🛡️ 5分鐘免疫中</span>'
+      : '<span class="v4-pill sage">🔥 黃金紅利期</span>';
+
+    hud.innerHTML = `
+      <div class="v4-hud-row">
+        <span>💰 <strong>$${me.cash ?? 35}M</strong></span>
+        <span>📈 槓桿 <strong>${me.valuationMult ?? 1}x</strong> (Lv.${me.leverageLevel || 0})</span>
+        <span>🔧 壁壘 <strong>Lv.${me.techMoat || 1}</strong></span>
+        <span>🏛 股權 <strong>${me.boardEquity || 8}%</strong></span>
+      </div>
+      <div class="v4-hud-row" style="margin-top:4px;">
+        ${immBadge}
+        <span class="v4-pill">${auth ? `👑 ${escapeHtml(auth.name)}` : '權能：未取得 (上限1)'}</span>
+        ${me.tradeFrozen ? '<span class="v4-pill red">⚖️ SEC停權中</span>' : ''}
+      </div>
+      <div style="font-size:0.68rem; color:var(--ink-muted); margin-top:3px;">當前階級效應：${escapeHtml(tier?.perk || '')}</div>
+    `;
+
+    const devTabBtn = document.getElementById('v4TabBtnDev');
+    if (devTabBtn) devTabBtn.classList.toggle('hidden', !me.isDev);
+  }
+
+  function renderNpcTab(state, me) {
+    const el = document.getElementById('v4PanelNpc');
+    if (!el || !me) return;
+
+    const npc = NPC_PUBLIC_CAST[selectedNpcId] || NPC_PUBLIC_CAST.board;
+    const chatList = npcChatsLocal[npc.id] || [];
+
+    const npcBtns = Object.values(NPC_PUBLIC_CAST)
+      .map((n) => `
+        <button type="button" class="v4-chip ${n.id === npc.id ? 'is-selected' : ''}" data-npc-pick="${n.id}">
+          <img src="${escapeHtml(n.chibiUrl)}" alt="" style="width:18px; height:18px; border-radius:50%;" />
+          ${escapeHtml(n.name.split('（')[0])}
+        </button>
+      `)
+      .join('');
+
+    const historyHtml = chatList.length
+      ? chatList
+          .slice(-8)
+          .map((m) => `
+            <div class="v4-chat-bubble ${m.from === 'player' ? 'is-me' : 'is-npc'}">
+              <strong>${m.from === 'player' ? '你' : escapeHtml(npc.name.split('（')[0])}：</strong>${escapeHtml(m.text)}
+              ${m.effectText ? `<div class="v4-effect-note">⚡ ${escapeHtml(m.effectText)}</div>` : ''}
+            </div>
+          `)
+          .join('')
+      : `<div style="font-size:0.74rem; color:var(--ink-muted); padding:8px;">尚未與 ${escapeHtml(npc.name)} 對話。試著點選項或自己輸入條件測試他的底線與立場！</div>`;
+
+    const optsHtml = NPC_QUICK_OPTIONS.map(
+      (o) => `<button type="button" class="v4-opt-btn" data-npc-opt="${o.id}">${escapeHtml(o.label)}</button>`
+    ).join('');
+
+    el.innerHTML = `
+      <div class="v4-chip-row">${npcBtns}</div>
+      <div class="v4-npc-header">
+        <img src="${escapeHtml(npc.portraitUrl)}" alt="" style="width:42px; height:42px; border-radius:10px; border:1.5px solid var(--ink); object-fit:cover;" />
+        <div>
+          <div style="font-weight:800; font-size:0.84rem;">${escapeHtml(npc.name)} <span style="font-size:0.7rem; color:var(--ink-muted);">· ${escapeHtml(npc.roleTitle)}</span></div>
+          <div style="font-size:0.71rem; color:var(--ink-muted);">${escapeHtml(npc.publicBio)}（⚠ 注意：對方可能依性格撒謊或暗算）</div>
+        </div>
+      </div>
+      <div class="v4-npc-log" id="v4NpcLogBox">${historyHtml}</div>
+      <div class="v4-npc-opts">${optsHtml}</div>
+      <div style="display:flex; gap:6px; margin-top:6px;">
+        <input id="inNpcFreeText" class="v4-input" maxlength="160" placeholder="自己寫任何對話／談判條件試探對方…" />
+        <button id="btnSendNpcFree" type="button" class="btn btn-sm btn-primary">送出</button>
+      </div>
+    `;
+
+    const logBox = document.getElementById('v4NpcLogBox');
+    if (logBox) logBox.scrollTop = logBox.scrollHeight;
+
+    el.querySelectorAll('button[data-npc-pick]').forEach((b) => {
+      b.addEventListener('click', () => {
+        selectedNpcId = b.dataset.npcPick;
+        renderNpcTab(getState(), me);
+      });
+    });
+    el.querySelectorAll('button[data-npc-opt]').forEach((b) => {
+      b.addEventListener('click', () => {
+        getClient()?.send({ type: 'player_npc_talk', npcId: selectedNpcId, optionId: b.dataset.npcOpt });
+      });
+    });
+    const sendFree = () => {
+      const inp = document.getElementById('inNpcFreeText');
+      const txt = inp?.value.trim();
+      if (!txt) return;
+      getClient()?.send({ type: 'player_npc_talk', npcId: selectedNpcId, text: txt });
+      inp.value = '';
+    };
+    document.getElementById('btnSendNpcFree')?.addEventListener('click', sendFree);
+    document.getElementById('inNpcFreeText')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendFree();
+      }
+    });
+  }
+
+  function renderMsgTab(state, me) {
+    const el = document.getElementById('v4PanelMsg');
+    if (!el || !me) return;
+    const peers = (state.players || []).filter((p) => p.uid !== me.uid && !p.isBot);
+    const botPeers = (state.players || []).filter((p) => p.uid !== me.uid && p.isBot).slice(0, 6);
+    const allTargets = [...peers, ...botPeers];
+
+    const opts = `<option value="all">📢 全公司群組</option>` +
+      allTargets.map((p) => `<option value="${escapeHtml(p.uid)}" ${selectedDmTarget === p.uid ? 'selected' : ''}>${escapeHtml(p.nickname)}（${escapeHtml(ROLES[p.role]?.shortTag || '')}）</option>`).join('');
+
+    const inboxHtml = dmInbox.length
+      ? dmInbox
+          .slice(0, 10)
+          .map((dm) => `
+            <div class="v4-dm-card ${dm.pin ? 'has-pin' : ''}">
+              <div style="font-size:0.72rem; font-weight:800;">
+                ${escapeHtml(dm.fromName)} → ${escapeHtml(dm.toName)}
+              </div>
+              <div style="font-size:0.76rem; margin-top:2px;">${escapeHtml(dm.text)}</div>
+              ${
+                dm.pin
+                  ? `<button type="button" class="btn btn-sm btn-sage" style="margin-top:5px; font-size:0.7rem;" data-face-c="${dm.pin.c}" data-face-r="${dm.pin.r}">🧭 轉向該定位點 (${dm.pin.c},${dm.pin.r})</button>`
+                  : ''
+              }
+            </div>
+          `)
+          .join('')
+      : '<div style="font-size:0.74rem; color:var(--ink-muted); padding:8px;">尚未收到定位或企業私訊，可傳送定位給隊友會合或設局！</div>';
+
+    el.innerHTML = `
+      <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+        <select id="selDmTarget" class="v4-input" style="flex:1;">${opts}</select>
+        <button id="btnDmSendPin" type="button" class="btn btn-sm btn-danger">📍 傳定位</button>
+      </div>
+      <div style="display:flex; gap:6px; margin-bottom:8px;">
+        <input id="inDmText" class="v4-input" maxlength="80" placeholder="輸入私密約定或合作暗號…" />
+        <button id="btnDmSendText" type="button" class="btn btn-sm btn-primary">私訊</button>
+      </div>
+      <div class="v4-dm-inbox">${inboxHtml}</div>
+    `;
+
+    document.getElementById('selDmTarget')?.addEventListener('change', (e) => {
+      selectedDmTarget = e.target.value;
+    });
+    document.getElementById('btnDmSendPin')?.addEventListener('click', () => {
+      const txt = document.getElementById('inDmText')?.value.trim() || '';
+      getClient()?.send({ type: 'player_send_dm', toUid: selectedDmTarget, text: txt, shareLocation: true });
+      if (document.getElementById('inDmText')) document.getElementById('inDmText').value = '';
+    });
+    const sendDm = () => {
+      const inp = document.getElementById('inDmText');
+      const txt = inp?.value.trim();
+      if (!txt) return;
+      getClient()?.send({ type: 'player_send_dm', toUid: selectedDmTarget, text: txt, shareLocation: false });
+      inp.value = '';
+    };
+    document.getElementById('btnDmSendText')?.addEventListener('click', sendDm);
+    document.getElementById('inDmText')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendDm();
+      }
+    });
+
+    el.querySelectorAll('button[data-face-c]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const tc = Number(b.dataset.faceC) + 0.5;
+        const tr = Number(b.dataset.faceR) + 0.5;
+        const curMe = getState()?.players?.find((p) => p.uid === getMyUid());
+        if (curMe && fpEngine) {
+          fpEngine.targetYaw = Math.atan2(tr - (curMe.r + 0.5), tc - (curMe.c + 0.5));
+          fpEngine.sendYawThrottled();
+          showToast('🧭 第一人稱鏡頭已朝向定位目標！跟著準星前進即可', 'good');
+        }
+      });
+    });
+  }
+
+  function renderMarketTab(state, me) {
+    const el = document.getElementById('v4PanelMarket');
+    if (!el || !me) return;
+
+    const curLv = me.leverageLevel || 0;
+    const nextTier = curLv < 10 ? LEVERAGE_TIERS[curLv + 1] : null;
+    const disc = (me.techMoat || 1) >= 2 ? 0.75 : 1.0;
+    const cost = nextTier ? Math.max(2, Math.round(nextTier.costCash * disc)) : 0;
+
+    const stockRows = Object.values(STOCK_MARKETS)
+      .map((s) => {
+        const st = state.stocks?.[s.id] || { price: s.basePrice, deltaPct: 0 };
+        const owned = me.portfolio?.[s.id] || 0;
+        const dColor = st.deltaPct >= 0 ? '#2E7D5B' : '#D95446';
+        return `
+          <div class="v4-stock-row">
+            <div>
+              <strong>${escapeHtml(s.id)}</strong> <span style="font-size:0.7rem; color:var(--ink-muted);">持股 ${owned}</span>
+              <div style="font-size:0.68rem; color:var(--ink-muted);">${escapeHtml(s.name)}</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:5px;">
+              <strong class="mono" style="color:${dColor}; font-size:0.8rem;">$${st.price}</strong>
+              <button type="button" class="btn btn-sm btn-primary" style="padding:3px 8px;" data-stock="${s.id}" data-side="buy">買</button>
+              <button type="button" class="btn btn-sm" style="padding:3px 8px;" data-stock="${s.id}" data-side="sell">賣</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const teammates = (state.players || []).filter((p) => p.uid !== me.uid).slice(0, 12);
+    if (!selectedCoopTarget && teammates[0]) selectedCoopTarget = teammates[0].uid;
+    const peerOpts = teammates
+      .map((p) => `<option value="${escapeHtml(p.uid)}" ${selectedCoopTarget === p.uid ? 'selected' : ''}>${escapeHtml(p.nickname)} (${escapeHtml(ROLES[p.role]?.shortTag || '')}${p.auditRisk >= 2 ? ' · ⚠異常交易' : ''})</option>`)
+      .join('');
+
+    const myAuth = me.authority ? AUTHORITIES[me.authority] : null;
+    const lawsTxt = CORPORATE_LAWS.map((l) => `<li><strong>${escapeHtml(l.title)}</strong>：${escapeHtml(l.desc)}</li>`).join('');
+
+    el.innerHTML = `
+      <div class="v4-subbox">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong>⚡ 商業槓桿質變訓練</strong>
+          <span class="mono" style="font-size:0.74rem; color:#F47742;">目前 ${me.valuationMult}x (Lv.${curLv})</span>
+        </div>
+        ${
+          nextTier
+            ? `<div style="font-size:0.72rem; margin:4px 0;">
+                 下一階：<strong>${escapeHtml(nextTier.title)} (${nextTier.mult}x)</strong>｜成功率 <strong style="color:#D95446;">${nextTier.ratePct}%</strong>｜費用 $${cost}M
+               </div>
+               <div style="font-size:0.67rem; color:var(--ink-muted); margin-bottom:5px;">真實機率曲線：+1 (85%) → +5 (8%) → +8 (0.05%) → +10 奇蹟 (<strong style="color:#D95446;">0.000001%</strong>)</div>
+               <button id="btnTrainLeverage" type="button" class="btn btn-sm btn-primary" style="width:100%;">🎲 押注突破（失敗恐因學錯方向損失現金）</button>`
+            : `<div style="font-size:0.74rem; color:#2E7D5B; font-weight:800;">👑 已達 0.000001%《+10 企業奇蹟》極限！</div>`
+        }
+        ${lastTrainBanner ? `<div style="font-size:0.72rem; margin-top:5px; font-weight:700;">${escapeHtml(lastTrainBanner)}</div>` : ''}
+      </div>
+
+      <div class="v4-subbox" style="margin-top:8px;">
+        <div style="display:flex; justify-content:space-between;">
+          <strong>💹 簡明 3 檔股市</strong>
+          <span style="font-size:0.68rem; color:${me.auditRisk >= 2 ? '#D95446' : 'var(--ink-muted)'};">合規風險值：${me.auditRisk || 0}</span>
+        </div>
+        ${stockRows}
+      </div>
+
+      <div class="v4-subbox" style="margin-top:8px;">
+        <strong>🤝 股東協作 ／ ⚖️ SEC 違法舉報</strong>
+        <select id="selCoopTarget" class="v4-input" style="margin:5px 0;">${peerOpts || '<option value="">尚無其他股東</option>'}</select>
+        <div style="display:flex; gap:5px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-sage" data-coop="fund_cash">💵 注資 $10M</button>
+          <button type="button" class="btn btn-sm" data-coop="share_tech">🔧 授權技術</button>
+          <button type="button" class="btn btn-sm" data-coop="pool_equity">🤝 董事聯手</button>
+          <button type="button" class="btn btn-sm btn-danger" id="btnReportViolation">⚖️ 舉報內線</button>
+        </div>
+      </div>
+
+      ${
+        myAuth
+          ? `<div class="v4-subbox" style="margin-top:8px; border-color:#F4C84C;">
+               <strong>👑 唯一權能（每人限 1）：${escapeHtml(myAuth.name)}</strong>
+               <div style="font-size:0.71rem; margin:3px 0;">${escapeHtml(myAuth.desc)}</div>
+               <button type="button" class="btn btn-sm" id="btnTransferAuthority">🎁 讓渡權能給上方選中隊友</button>
+             </div>`
+          : ''
+      }
+      <details style="margin-top:8px; font-size:0.69rem; color:var(--ink-muted);">
+        <summary style="cursor:pointer; font-weight:700;">📜 企業規則與法規規範（點擊檢視）</summary>
+        <ul style="padding-left:16px; margin:4px 0;">${lawsTxt}</ul>
+      </details>
+    `;
+
+    document.getElementById('btnTrainLeverage')?.addEventListener('click', () => {
+      getClient()?.send({ type: 'player_train_leverage' });
+    });
+    el.querySelectorAll('button[data-stock]').forEach((b) => {
+      b.addEventListener('click', () => {
+        getClient()?.send({ type: 'player_stock_trade', ticker: b.dataset.stock, side: b.dataset.side });
+      });
+    });
+    document.getElementById('selCoopTarget')?.addEventListener('change', (e) => {
+      selectedCoopTarget = e.target.value;
+    });
+    el.querySelectorAll('button[data-coop]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (!selectedCoopTarget) return;
+        getClient()?.send({ type: 'player_coop_deal', targetUid: selectedCoopTarget, kind: b.dataset.coop });
+      });
+    });
+    document.getElementById('btnReportViolation')?.addEventListener('click', () => {
+      if (!selectedCoopTarget) return;
+      getClient()?.send({ type: 'player_report_violation', targetUid: selectedCoopTarget });
+    });
+    document.getElementById('btnTransferAuthority')?.addEventListener('click', () => {
+      if (!selectedCoopTarget) return;
+      getClient()?.send({ type: 'player_transfer_authority', targetUid: selectedCoopTarget });
+    });
+  }
+
+  function renderDevTab(state, me) {
+    const el = document.getElementById('v4PanelDev');
+    if (!el || !me || !me.isDev) return;
+
+    const roleBtns = Object.values(ROLES)
+      .map((r) => `<button type="button" class="btn btn-sm ${me.role === r.id ? 'btn-primary' : ''}" data-dev-role="${r.id}">${escapeHtml(r.shortTag)}</button>`)
+      .join('');
+
+    const authOpts = Object.values(AUTHORITIES)
+      .map((a) => `<option value="${a.id}">${escapeHtml(a.name)}</option>`)
+      .join('');
+
+    const secretsHtml = devSecrets.length
+      ? devSecrets
+          .slice()
+          .reverse()
+          .map((s) => `<div style="border-top:1px solid rgba(255,255,255,0.14); padding:4px 0;"><strong>${escapeHtml(s.npcName)}</strong> (${s.isLie ? '謊言' : '誠實'})：${escapeHtml(s.privateThought)}</div>`)
+          .join('')
+      : '<div>尚未有 NPC 對話紀錄</div>';
+
+    el.innerHTML = `
+      <div class="v4-subbox" style="background:#1E222A; color:#F6F1E7;">
+        <div style="font-weight:800; color:#F4C84C; margin-bottom:6px;">🛠️ leoopp 測試員權限（無視多人限制）</div>
+        <div style="font-size:0.72rem; margin-bottom:4px;">切換任意職能（可查看該職能隱藏支線）：</div>
+        <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:8px;">${roleBtns}</div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:0.72rem; margin-bottom:8px;">
+          <label>現金 $M <input id="devCash" type="number" class="v4-input" value="${me.cash ?? 120}" /></label>
+          <label>槓桿 Lv(0-10) <input id="devLev" type="number" min="0" max="10" class="v4-input" value="${me.leverageLevel ?? 0}" /></label>
+          <label>技術壁壘 <input id="devMoat" type="number" min="0" max="20" class="v4-input" value="${me.techMoat ?? 1}" /></label>
+          <label>股權 % <input id="devEquity" type="number" min="0" max="100" class="v4-input" value="${me.boardEquity ?? 8}" /></label>
+          <label>全隊正向+ <input id="devPos" type="number" min="0" max="140" class="v4-input" value="${state.dualImpact?.posImpact ?? 22}" /></label>
+          <label>全隊負面- <input id="devNeg" type="number" min="0" max="140" class="v4-input" value="${state.dualImpact?.negCost ?? 10}" /></label>
+        </div>
+        <button id="btnDevApplyStats" type="button" class="btn btn-sm btn-primary" style="width:100%; margin-bottom:8px;">💾 套用自訂數值</button>
+
+        <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:8px;">
+          <button type="button" class="btn btn-sm btn-sage" id="btnDevUnlockAll">🔓 解鎖本幕門鎖與全道具</button>
+          <button type="button" class="btn btn-sm" id="btnDevImmunity">🛡️ 切換 5分免疫</button>
+          <button type="button" class="btn btn-sm" id="btnDevMiracle">🌟 觸發 5分前奇蹟</button>
+          <button type="button" class="btn btn-sm" data-dev-act="1">跳第1幕</button>
+          <button type="button" class="btn btn-sm" data-dev-act="2">跳第2幕</button>
+          <button type="button" class="btn btn-sm" data-dev-act="3">跳第3幕</button>
+        </div>
+
+        <div style="display:flex; gap:6px; margin-bottom:8px;">
+          <select id="selDevAuth" class="v4-input">${authOpts}</select>
+          <button id="btnDevGiveAuth" type="button" class="btn btn-sm btn-primary">👑 取得權能</button>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+          <span style="font-size:0.72rem; color:#FF9F89;">🕵️ 隱藏 NPC 內心預覽（僅測試帳號可見）</span>
+          <button id="btnDevRefreshSecrets" type="button" class="btn btn-sm" style="font-size:0.68rem;">刷新</button>
+        </div>
+        <div style="font-size:0.68rem; max-height:110px; overflow-y:auto; background:rgba(0,0,0,0.28); padding:6px; border-radius:6px;">
+          ${secretsHtml}
+        </div>
+      </div>
+    `;
+
+    el.querySelectorAll('button[data-dev-role]').forEach((b) => {
+      b.addEventListener('click', () => {
+        getClient()?.send({ type: 'player_switch_role', role: b.dataset.devRole });
+      });
+    });
+    el.querySelectorAll('button[data-dev-act]').forEach((b) => {
+      b.addEventListener('click', () => {
+        getClient()?.send({ type: 'dev_command', cmd: 'jump_act', act: Number(b.dataset.devAct) });
+      });
+    });
+    document.getElementById('btnDevApplyStats')?.addEventListener('click', () => {
+      getClient()?.send({
+        type: 'dev_command',
+        cmd: 'set_stats',
+        cash: Number(document.getElementById('devCash')?.value),
+        leverageLevel: Number(document.getElementById('devLev')?.value),
+        techMoat: Number(document.getElementById('devMoat')?.value),
+        boardEquity: Number(document.getElementById('devEquity')?.value),
+        posImpact: Number(document.getElementById('devPos')?.value),
+        negCost: Number(document.getElementById('devNeg')?.value),
+      });
+    });
+    document.getElementById('btnDevUnlockAll')?.addEventListener('click', () => {
+      getClient()?.send({ type: 'dev_command', cmd: 'unlock_all_progress' });
+    });
+    document.getElementById('btnDevImmunity')?.addEventListener('click', () => {
+      getClient()?.send({ type: 'dev_command', cmd: 'toggle_immunity' });
+    });
+    document.getElementById('btnDevMiracle')?.addEventListener('click', () => {
+      getClient()?.send({ type: 'dev_command', cmd: 'trigger_miracle' });
+    });
+    document.getElementById('btnDevGiveAuth')?.addEventListener('click', () => {
+      const authId = document.getElementById('selDevAuth')?.value;
+      getClient()?.send({ type: 'dev_command', cmd: 'grant_authority', authId });
+    });
+    document.getElementById('btnDevRefreshSecrets')?.addEventListener('click', () => {
+      getClient()?.send({ type: 'dev_command', cmd: 'peek_secrets' });
+    });
+  }
+
+  function renderV4Panels(forceRedraw = false) {
+    const state = getState();
+    const uid = getMyUid();
+    const me = state?.players?.find((p) => p.uid === uid);
+    if (!state || !me) return;
+    ensureV4Dom();
+    document.getElementById('fogCard')?.classList.toggle('v4-hidden-classic', !useClassicGrid);
+    document.getElementById('exploreControls')?.classList.toggle('v4-hidden-classic', !useClassicGrid);
+    fpEngine?.syncFromMe(me);
+    renderCorpHud(state, me);
+
+    const deckEl = document.getElementById('v4MobileDeck');
+    const activeEl = document.activeElement;
+    const isTypingInDeck = Boolean(
+      !forceRedraw &&
+        deckEl &&
+        activeEl &&
+        deckEl.contains(activeEl) &&
+        (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT')
+    );
+
+    if (!isTypingInDeck) {
+      if (activeTab === 'npc') renderNpcTab(state, me);
+      else if (activeTab === 'msg') renderMsgTab(state, me);
+      else if (activeTab === 'market') renderMarketTab(state, me);
+      else if (activeTab === 'dev') renderDevTab(state, me);
+    }
+
+    // 結局時把陰暗面黑箱解密同步附到手機結算頁下方
+    if (state.phase === 'ended' && Array.isArray(state.truthRevealTimeline) && state.truthRevealTimeline.length) {
+      let truthCard = document.getElementById('v4MobileTruthReveal');
+      const endCard = document.getElementById('endingCard');
+      if (endCard && !truthCard) {
+        truthCard = document.createElement('div');
+        truthCard.id = 'v4MobileTruthReveal';
+        truthCard.style.cssText = 'margin-top:12px; padding:12px; border-radius:12px; background:#1B1E26; color:#F6F1E7; font-size:0.78rem;';
+        endCard.appendChild(truthCard);
+      }
+      if (truthCard) {
+        truthCard.innerHTML = `<div style="font-weight:800; color:#F4C84C; margin-bottom:6px;">🕵️ 幕後陰暗面黑箱解密（NPC 隱藏內心實錄）</div>` +
+          state.truthRevealTimeline.slice(-5).map((s) => `
+            <div style="border-top:1px solid rgba(255,255,255,0.14); padding-top:6px; margin-top:6px;">
+              <div><strong>${escapeHtml(s.npcName)}</strong> ${s.isLie ? '<span style="color:#FF7E6E;">[當時在撒謊]</span>' : ''}</div>
+              <div style="color:#B9C4D6;">對你說：「${escapeHtml(s.publicReply)}」</div>
+              <div style="color:#FF9F89; font-weight:700;">真實想法：「${escapeHtml(s.privateThought)}」</div>
+            </div>
+          `).join('');
+      }
+    }
+  }
+
+  function handleV4Message(msg) {
+    if (!msg) return false;
+    if (msg.type === 'npc_reply') {
+      npcChatsLocal[msg.npcId] = msg.history || [];
+      if (msg.effectText) showToast(msg.effectText, 'info');
+      renderV4Panels(true);
+      return true;
+    }
+    if (msg.type === 'dm_received' && msg.dm) {
+      dmInbox.unshift(msg.dm);
+      if (dmInbox.length > 24) dmInbox.length = 24;
+      if (msg.dm.fromUid !== getMyUid()) {
+        showToast(`💬 ${msg.dm.fromName}：${msg.dm.text.slice(0, 28)}`, msg.dm.pin ? 'good' : 'info');
+      }
+      renderV4Panels(true);
+      return true;
+    }
+    if (msg.type === 'train_result') {
+      lastTrainBanner = msg.message || '';
+      showToast(msg.message, msg.ok ? 'good' : 'warn');
+      renderV4Panels(true);
+      return true;
+    }
+    if (msg.type === 'dev_debug_secrets') {
+      devSecrets = msg.timeline || [];
+      renderV4Panels(true);
+      return true;
+    }
+    return false;
+  }
+
+  return {
+    onStateUpdate: () => renderV4Panels(false),
+    handleMessage: handleV4Message,
+    getFpEngine: () => fpEngine,
+  };
+}

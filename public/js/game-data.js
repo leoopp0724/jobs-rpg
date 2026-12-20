@@ -186,6 +186,250 @@ export const SCENES = {
   act3_keynote: '/assets/scenes/scene_act3_keynote.jpg',
 };
 
+// 大螢幕 Google Maps 垂直衛星鳥瞰底圖
+export const SAT_MAPS = {
+  1: '/assets/sat/sat_act1.jpg',
+  2: '/assets/sat/sat_act2.jpg',
+  3: '/assets/sat/sat_act3.jpg',
+};
+
+// 手機第一人稱眼平實景圖（嚴格 1.6m 水平視角，無俯視錯位）
+export const FP_SCENES = {
+  garage: '/assets/fp/fp_garage.jpg',
+  cupertino: '/assets/fp/fp_cupertino.jpg',
+  mac_lab: '/assets/fp/fp_mac_lab.jpg',
+  lisa_lab: '/assets/fp/fp_lisa_lab.jpg',
+  boardroom: '/assets/fp/fp_boardroom.jpg',
+  pixar: '/assets/fp/fp_pixar.jpg',
+  next: '/assets/fp/fp_next.jpg',
+  negotiation: '/assets/fp/fp_negotiation.jpg',
+  applepark: '/assets/fp/fp_applepark.jpg',
+  keynote: '/assets/fp/fp_keynote.jpg',
+};
+
+// 雙版本節奏參數：15 分鐘簡報版（預設 6:30 精華錄影）vs 完整深度版
+export const GAME_MODES = {
+  '15min': {
+    id: '15min',
+    label: '15 分鐘課堂報告版',
+    desc: '系統半強制趨勢推演，第 5 分鐘準時觸發菁英免疫轉折，自動對準 6:30 精華紀錄片！',
+    totalSec: 900,
+    immunityAtSec: 300,
+    directorNudgeSec: 36,
+    videoTargetSec: 390,
+    actMinLockSec: 28,
+    battleRoundMs: 11000,
+    voteDurationSec: 20,
+  },
+  full: {
+    id: 'full',
+    label: '完整深度探索版',
+    desc: '不強制趕場，完整開放多輪心理談判、全區域探索與跨回合股市／法律博弈。',
+    totalSec: 3600,
+    immunityAtSec: 600,
+    directorNudgeSec: 0,
+    videoTargetSec: 900,
+    actMinLockSec: 45,
+    battleRoundMs: 14000,
+    voteDurationSec: 25,
+  },
+};
+
+// 質變級企業槓桿突破曲線（非無感 +1 武器，而是實際估值倍率＆商業特權；+10 為真實 0.000001%）
+export const LEVERAGE_TIERS = [
+  { level: 0, ratePct: 100, costCash: 0, mult: 1.0, title: '車庫新創起步', perk: '基準商業定價與談判條件，無特殊溢價' },
+  { level: 1, ratePct: 85, costCash: 6, mult: 1.6, title: '原型產品驗證', perk: '市場開始點頭：估值倍率 1.6x，技術驗證較易過關' },
+  { level: 2, ratePct: 62, costCash: 8, mult: 2.5, title: '供應鏈議價啟動', perk: '體感質變：採購成本減免 25%，解鎖跨部門快速提案' },
+  { level: 3, ratePct: 38, costCash: 10, mult: 4.0, title: '通路預付紅利', perk: '體感質變：經銷商搶先預付現金，正向商業影響大幅倍增' },
+  { level: 4, ratePct: 20, costCash: 14, mult: 6.5, title: '產業標準制定者', perk: '體感質變：單人影響董事會門檻大幅提高，NPC 更敬畏你' },
+  { level: 5, ratePct: 8, costCash: 18, mult: 10.5, title: '市場信念定價權', perk: '體感質變：談判自帶雙邊護城河，可抵銷部分負面代價' },
+  { level: 6, ratePct: 2.5, costCash: 22, mult: 18.0, title: '現實扭曲突破態', perk: '體感質變：高溢價號召力足以抗衡一般市場阻力' },
+  { level: 7, ratePct: 0.5, costCash: 26, mult: 32.0, title: '跨時代定義槓桿', perk: '體感質變：談判出招無視部分防禦盾並狂吸現金流' },
+  { level: 8, ratePct: 0.05, costCash: 32, mult: 60.0, title: '矽谷奇蹟臨界', perk: '極端罕見！5 分鐘前觸及將引爆《世紀創業者奇蹟事件》' },
+  { level: 9, ratePct: 0.002, costCash: 40, mult: 110.0, title: '傳奇教主資本力場', perk: '正常人不可能的領域：市值話語權壓倒全場' },
+  { level: 10, ratePct: 0.000001, costCash: 55, mult: 250.0, title: '《+10 企業奇蹟：蘋果宇宙》', perk: '0.000001% 天選奇蹟：全市場無條件買單，扭轉整個賽局規則！' },
+];
+
+export const FAIL_FLAVORS = [
+  '學錯技術路線：死磕磁光碟機導致產品過時滯銷！',
+  '迷戀極端設計：堅持無風扇封閉散熱引發過熱召回災難！',
+  '價格脫離群眾：把工程展示機訂成 $9,995 慘賠！',
+  '高估市場時機：過度超前投入封閉架構導致現金流劇烈失血！',
+  '方向誤判反噬：被短期流行規格誤導，浪費研發資金與團隊信心！',
+];
+
+export const ERA_TRENDS = {
+  1: {
+    id: 'trend_pc_dawn',
+    act: 1,
+    name: '1976–85 個人電腦黎明期',
+    favoredRole: 'hardware',
+    desc: '硬體設計壁壘（Tech Moat）與實機展示極為吃香；但若過度依賴口頭承諾，第 5 分鐘起將遭菁英董事免疫抵制！',
+  },
+  2: {
+    id: 'trend_survival_cash',
+    act: 2,
+    name: '1986–97 開放系統與現金流生存戰',
+    favoredRole: 'ops',
+    desc: '「畫大餅抗體」全面生效！只講口號傷害歸零，唯有真實技術壁壘、股權談判與 2×2 止血能逆轉局面！',
+  },
+  3: {
+    id: 'trend_platform_flywheel',
+    act: 3,
+    name: '1998–2008 內容生態與平台閉環期',
+    favoredRole: 'strategy',
+    desc: '掌握內容定價權與直營體驗者主導市場，但需嚴防正向極端完美主義帶來的供應鏈與治理反噬！',
+  },
+};
+
+// 極簡 3 檔商業投資標的（防呆不繁雜，快速推演資本變化）
+export const STOCK_MARKETS = {
+  AAPL: {
+    id: 'AAPL',
+    name: 'Apple 本業核心股',
+    hint: '隨全班主線產品表現與正向影響漲跌，合規穩健',
+    basePrice: 18,
+  },
+  NEXT_PIXAR: {
+    id: 'NEXT_PIXAR',
+    name: 'NeXT / Pixar 創投成長股',
+    hint: '高波動科技孵化股：技術壁壘突破或負極淬鍊時飆升',
+    basePrice: 12,
+  },
+  WINTEL_HEDGE: {
+    id: 'WINTEL_HEDGE',
+    name: '開放陣營避險券',
+    hint: '當我方負面代價過高或陷入董事僵局時反向上漲的避險部位',
+    basePrice: 15,
+  },
+};
+
+export const CORPORATE_LAWS = [
+  { id: 'insider_trading', title: 'SEC 內線資訊與利益揭露法', desc: '收受 NPC 私密消息後立刻買賣股票將標記疑似內線交易；被同儕或董事舉報成功將遭凍資 45 秒與罰款！' },
+  { id: 'board_quorum', title: '公司治理與董事過半門檻', desc: '關鍵股權轉向與併購決策不能單靠個人蠻力，需多名股東合作湊足股權話語權！' },
+  { id: 'nda_compliance', title: '營業秘密與競業規範', desc: '正當授權共享可提升公司壁壘；惡意洩密給對手會引發法律停權警告與新聞快訊公審。' },
+];
+
+// 稀缺「唯一權能」系統：非人人都有，每人至多持有 1 個！可透過看穿遊戲邏輯或壓服對手掠奪獲得
+export const AUTHORITIES = {
+  reality_anchor: {
+    id: 'reality_anchor',
+    name: '現實定錨權能',
+    unlockSource: '看穿謊言／突破 5 分鐘免疫限制者覺醒',
+    desc: '【唯一權能】強制讓本回合商業交鋒穿透對手的「大餅免疫防線」，並使全員正向影響額外提升！',
+  },
+  think_different: {
+    id: 'think_different',
+    name: 'Think Different 歸零權',
+    unlockSource: '在雙極危機中展現企業減法決斷時覺醒',
+    desc: '【唯一權能】歸零目前談判累積的極端負面代價陷阱，重洗雙方談判籌碼天平！',
+  },
+  board_veto: {
+    id: 'board_veto',
+    name: '董事會一票否決權',
+    unlockSource: '壓服第一幕董事會談判後由 MVP 掠奪奪取',
+    desc: '【唯一權能】可強制否決一次稽核罰單、董事凍結令或強勢扭轉表決天平！',
+  },
+  single_track_license: {
+    id: 'single_track_license',
+    name: '$0.99 單曲拆賣授權',
+    unlockSource: '壓服第二幕微軟談判後由 MVP 掠奪奪取',
+    desc: '【唯一權能】發動平台生態紅利，大幅增加現金流並重創對手封鎖線！',
+  },
+};
+
+// 公開可見 NPC 基本檔案（注意：陰暗面與背刺觸發完全只存在伺服器 server/npc-ai.js，前端絕不外洩！）
+export const NPC_PUBLIC_CAST = {
+  woz: {
+    id: 'woz',
+    name: 'Steve Wozniak',
+    roleTitle: '共同創辦人・首席硬體架構師',
+    portraitUrl: '/assets/characters/char_woz.png',
+    chibiUrl: '/assets/characters/chibi_woz.png',
+    publicBio: '重視技術實測與工程純粹度；似乎只跟真誠懂細節的人分享秘辛。',
+  },
+  board: {
+    id: 'board',
+    name: 'John Sculley（執行長／董事）',
+    roleTitle: '品牌執行長與董事會代表',
+    portraitUrl: '/assets/characters/char_board.png',
+    chibiUrl: '/assets/characters/chibi_board.png',
+    publicBio: '優雅重制度的行銷戰將，掌管預算核批與董事會票源。',
+  },
+  rock: {
+    id: 'rock',
+    name: 'Arthur Rock（創投董事）',
+    roleTitle: '矽谷早期投資人・合規執法者',
+    portraitUrl: '/assets/characters/char_board.png',
+    chibiUrl: '/assets/characters/chibi_ops.png',
+    publicBio: '冷靜精算投資報酬與法規風險，隨時盯緊資金動向。',
+  },
+  gates: {
+    id: 'gates',
+    name: 'Bill Gates',
+    roleTitle: 'Microsoft 執行長・商業宿敵',
+    portraitUrl: '/assets/characters/char_gates.png',
+    chibiUrl: '/assets/characters/chibi_gates.png',
+    publicBio: '握有企業桌面標準與授權條件的談判高手。',
+  },
+  ive: {
+    id: 'ive',
+    name: 'Jony Ive',
+    roleTitle: '首席工業設計總監',
+    portraitUrl: '/assets/characters/char_ive.png',
+    chibiUrl: '/assets/characters/chibi_design.png',
+    publicBio: '對造型工藝與細節近乎執著，能決定是否開放核心美學實驗庫。',
+  },
+};
+
+export const NPC_QUICK_OPTIONS = [
+  { id: 'sync_metrics', label: '拿數據與互惠條件務實討論' },
+  { id: 'vision_pitch', label: '強調「這將徹底改變世界！」大願景' },
+  { id: 'probe_loyalty', label: '試探對方：「最近高層是不是有人在暗算我們？」' },
+  { id: 'secret_alliance', label: '提議私下交換籌碼與結盟' },
+  { id: 'threaten_power', label: '強硬警告對方配合自己的主導權' },
+];
+
+// 商業雙極「正負影響悖論」判定（正負非單純輸贏：正極過載反噬 / 負極淬鍊成長 / 正>>負略過負面 / 負>>正略過正面）
+export function evaluateDualImpactParadox(posImpact = 0, negCost = 0) {
+  const diff = posImpact - negCost;
+  const alerts = [];
+  let verdict = 'balanced';
+  let label = '商業動態平衡｜利弊並陳';
+  let skipNegative = false;
+  let skipPositive = false;
+  let extraNegPenalty = 0;
+  let growthBonus = 0;
+
+  if (posImpact >= 85 && negCost < 35) {
+    alerts.push('⚠ 正極化過載（完美主義盲點）：極端追求完美誘發定價與過勞反噬，額外產生負面摩擦！');
+    extraNegPenalty = 14;
+  }
+  if (negCost >= 55 && diff > -45) {
+    alerts.push('🔥 負極淬鍊覺醒：雖遭遇重創，但從虧損與放逐中學到停損智慧（獲得團隊成長緩衝）！');
+    growthBonus = 1;
+  }
+  if (diff >= 45) {
+    verdict = 'dominance_skip_neg';
+    label = '🌟 正 ≫ 負｜劃時代優勢直接略過所有負面爭議！';
+    skipNegative = true;
+    extraNegPenalty = 0;
+  } else if (diff <= -45) {
+    verdict = 'collapse_skip_pos';
+    label = '💥 負 ≫ 正｜結構失血嚴重，市場直接無視再美的產品亮點！';
+    skipPositive = true;
+  } else if (diff >= 15) {
+    verdict = 'positive_lead';
+    label = '📈 正面影響領先，但仍背負真實代價需管理';
+  } else if (diff <= -15) {
+    verdict = 'negative_heavy';
+    label = '📉 負面摩擦偏高，必須立刻停損與重整！';
+  }
+
+  return { posImpact, negCost, diff, verdict, label, skipNegative, skipPositive, extraNegPenalty, growthBonus, alerts };
+}
+
+
 // 學生手機點選的大螢幕即時角色表演動作
 export const PLAYER_ACTIONS = [
   { id: 'pose_speech', label: '演講激情', icon: '⚡', color: '#F47742', shout: 'One More Thing!' },
@@ -502,11 +746,13 @@ export const BATTLES = {
     act: 1,
     bossId: 'board',
     bossName: 'John Sculley ＆ 蘋果董事會',
-    bossTitle: '第一幕談判對決｜1985 Macintosh 營運主導權保衛戰',
+    bossTitle: '第一幕商業談判｜1985 董事會權力與預算攻防',
     sceneUrl: SCENES.act1_boardroom,
     maxHp: 320,
     maxShield: 2,
     weakRole: 'design',
+    plunderAuthority: 'board_veto',
+    immunityLabel: '財報免疫：純粹喊口號與無根據大餅從第 5 分鐘起遭董事會視為無效！',
     phases: [
       {
         name: '制度與財報質問',
@@ -531,11 +777,13 @@ export const BATTLES = {
     act: 2,
     bossId: 'gates',
     bossName: 'Bill Gates ＆ Microsoft 談判團',
-    bossTitle: '第二幕生死談判｜1997.08.06 微軟 1.5 億美元條件攻防',
+    bossTitle: '第二幕生死談判｜1997.08.06 微軟 1.5 億美元商業局',
     sceneUrl: SCENES.act2_negotiation,
     maxHp: 420,
     maxShield: 3,
     weakRole: 'strategy',
+    plunderAuthority: 'single_track_license',
+    immunityLabel: '開放生態免疫：Bill Gates 對「單點規格炫耀」完全免疫，必須用生態條件與停損止血突破！',
     phases: [
       {
         name: '專利與 IE 條款施壓',
@@ -560,11 +808,13 @@ export const BATTLES = {
     act: 3,
     bossId: 'jobs_keynote',
     bossName: '現實扭曲力場・巔峰賈伯斯體制',
-    bossTitle: '終極 Boss 雙階段對決｜STEVE JOBS: THE INNOVATION PARADOX',
+    bossTitle: '終極雙極商業審判｜STEVE JOBS: THE INNOVATION PARADOX',
     sceneUrl: SCENES.act3_keynote,
     maxHp: 560,
     maxShield: 3,
     weakRole: 'ops',
+    plunderAuthority: 'reality_anchor',
+    immunityLabel: '創新悖論審判：正極太滿會觸發過度完美反噬，唯有正負兼治與生態籌碼能主宰舞台！',
     phases: [
       {
         name: 'Phase 1｜絕對完美與現實扭曲力場',
@@ -603,9 +853,10 @@ export const ACTS = {
     title: '第一幕｜車庫起飛與初次墜落',
     years: '1976 – 1985',
     subtitle: '從 Los Altos 車庫到 Apple II、分歧支線（Mac 海盜旗 vs Lisa），直面 1985 董事會交鋒',
-    mapImage: '/assets/act1_garage_map.jpg',
+    mapImage: SAT_MAPS[1],
+    satMap: SAT_MAPS[1],
     introCutscene: 'cs_act1_intro',
-    minLockSeconds: 45,
+    minLockSeconds: 32,
     spawns: [
       { c: 2, r: 5 }, { c: 3, r: 6 }, { c: 4, r: 5 },
       { c: 2, r: 7 }, { c: 3, r: 8 }, { c: 5, r: 8 },
@@ -614,11 +865,11 @@ export const ACTS = {
       { c: 6, r: 8 }, { c: 4, r: 4 }, { c: 3, r: 4 },
     ],
     rooms: [
-      { id: 'garage', label: '1976 Los Altos 車庫', rect: [1, 2, 7, 13], tone: '#F4EDE0' },
-      { id: 'hq', label: '1980 Apple 總部大廳', rect: [10, 2, 16, 13], tone: '#ECE8DF' },
-      { id: 'mac_wing', label: '分支A｜Mac 海盜旗密室', rect: [19, 2, 24, 6], tone: '#E5ECF4' },
-      { id: 'lisa_wing', label: '分支B｜Lisa 豪華研發室', rect: [19, 9, 24, 13], tone: '#F5E7DF' },
-      { id: 'boardroom', label: '1985 蘋果董事會法庭', rect: [27, 2, 30, 13], tone: '#EFE8DC' },
+      { id: 'garage', label: '1976 Los Altos 車庫', rect: [1, 2, 7, 13], tone: '#F4EDE0', fpScene: FP_SCENES.garage },
+      { id: 'hq', label: '1980 Apple 總部大廳', rect: [10, 2, 16, 13], tone: '#ECE8DF', fpScene: FP_SCENES.cupertino },
+      { id: 'mac_wing', label: '分支A｜Mac 海盜旗密室', rect: [19, 2, 24, 6], tone: '#E5ECF4', fpScene: FP_SCENES.mac_lab },
+      { id: 'lisa_wing', label: '分支B｜Lisa 豪華研發室', rect: [19, 9, 24, 13], tone: '#F5E7DF', fpScene: FP_SCENES.lisa_lab },
+      { id: 'boardroom', label: '1985 蘋果董事會法庭', rect: [27, 2, 30, 13], tone: '#EFE8DC', fpScene: FP_SCENES.boardroom },
     ],
     walkableDef: buildWalkableSet(
       [
@@ -912,9 +1163,10 @@ export const ACTS = {
     title: '第二幕｜流亡荒野與生死談判',
     years: '1986 – 1997',
     subtitle: '投資 Pixar、NeXT 棄硬轉軟 4.27 億回歸、2×2 大減法，與 Bill Gates 展開世紀對決',
-    mapImage: '/assets/act2_exile_map.jpg',
+    mapImage: SAT_MAPS[2],
+    satMap: SAT_MAPS[2],
     introCutscene: 'cs_act2_intro',
-    minLockSeconds: 45,
+    minLockSeconds: 32,
     spawns: [
       { c: 2, r: 5 }, { c: 3, r: 6 }, { c: 4, r: 5 },
       { c: 2, r: 7 }, { c: 3, r: 8 }, { c: 5, r: 8 },
@@ -922,10 +1174,10 @@ export const ACTS = {
       { c: 3, r: 10 }, { c: 5, r: 10 }, { c: 6, r: 7 },
     ],
     rooms: [
-      { id: 'pixar_studio', label: '1986 Pixar 動畫創意棚', rect: [1, 2, 7, 13], tone: '#F3ECE2' },
-      { id: 'next_lab', label: '1988–93 NeXT 黑盒子實驗室', rect: [10, 2, 16, 13], tone: '#E8ECF2' },
-      { id: 'crisis_1997', label: '1997 Apple 2×2 重整作戰室', rect: [19, 2, 24, 13], tone: '#F6EAE2' },
-      { id: 'negotiation_hall', label: '1997.08.06 世紀談判圓桌', rect: [27, 2, 30, 13], tone: '#EDEAE3' },
+      { id: 'pixar_studio', label: '1986 Pixar 動畫創意棚', rect: [1, 2, 7, 13], tone: '#F3ECE2', fpScene: FP_SCENES.pixar },
+      { id: 'next_lab', label: '1988–93 NeXT 黑盒子實驗室', rect: [10, 2, 16, 13], tone: '#E8ECF2', fpScene: FP_SCENES.next },
+      { id: 'crisis_1997', label: '1997 Apple 2×2 重整作戰室', rect: [19, 2, 24, 13], tone: '#F6EAE2', fpScene: FP_SCENES.cupertino },
+      { id: 'negotiation_hall', label: '1997.08.06 世紀談判圓桌', rect: [27, 2, 30, 13], tone: '#EDEAE3', fpScene: FP_SCENES.negotiation },
     ],
     walkableDef: buildWalkableSet(
       [
@@ -1148,8 +1400,9 @@ export const ACTS = {
     title: '第三幕｜平台帝國與創新悖論',
     years: '1998 – 2011',
     subtitle: 'G4 Cube 果斷停損、iPod × iTunes／Apple Store 雙線探索、2007 三合一聚光燈與終極雙階段審判',
-    mapImage: '/assets/act3_keynote_map.jpg',
-    minLockSeconds: 45,
+    mapImage: SAT_MAPS[3],
+    satMap: SAT_MAPS[3],
+    minLockSeconds: 32,
     spawns: [
       { c: 2, r: 5 }, { c: 3, r: 6 }, { c: 4, r: 5 },
       { c: 2, r: 7 }, { c: 3, r: 8 }, { c: 5, r: 8 },
@@ -1157,11 +1410,11 @@ export const ACTS = {
       { c: 3, r: 10 }, { c: 5, r: 10 },
     ],
     rooms: [
-      { id: 'cube_hall', label: '1998–2001 G4 Cube 停損展廳', rect: [1, 2, 7, 13], tone: '#F2ECE3' },
-      { id: 'ipod_hub', label: '2001–06 iPod 價值翻譯廣場', rect: [10, 2, 16, 13], tone: '#EFE9DE' },
-      { id: 'music_wing', label: '分支A｜iTunes Store 內容生態館', rect: [19, 2, 24, 6], tone: '#E8EFF6' },
-      { id: 'retail_wing', label: '分支B｜Apple Store 玻璃直營店', rect: [19, 9, 24, 13], tone: '#F5EDE4' },
-      { id: 'paradox_stage', label: '2007 Macworld 舞台與審判廳', rect: [27, 2, 30, 13], tone: '#ECE6DA' },
+      { id: 'cube_hall', label: '1998–2001 G4 Cube 停損展廳', rect: [1, 2, 7, 13], tone: '#F2ECE3', fpScene: FP_SCENES.lisa_lab },
+      { id: 'ipod_hub', label: '2001–06 iPod 價值翻譯廣場', rect: [10, 2, 16, 13], tone: '#EFE9DE', fpScene: FP_SCENES.applepark },
+      { id: 'music_wing', label: '分支A｜iTunes Store 內容生態館', rect: [19, 2, 24, 6], tone: '#E8EFF6', fpScene: FP_SCENES.mac_lab },
+      { id: 'retail_wing', label: '分支B｜Apple Store 玻璃直營店', rect: [19, 9, 24, 13], tone: '#F5EDE4', fpScene: FP_SCENES.applepark },
+      { id: 'paradox_stage', label: '2007 Macworld 舞台與審判廳', rect: [27, 2, 30, 13], tone: '#ECE6DA', fpScene: FP_SCENES.keynote },
     ],
     walkableDef: buildWalkableSet(
       [
@@ -1512,11 +1765,38 @@ export const TRIVIA = {
 };
 
 export function evaluateEnding(state) {
-  const { metrics, votes } = state;
+  const { metrics, votes, dualImpact, miracleTriggered } = state;
   const { product, survival, team } = metrics;
   const v1 = votes[1]?.winner;
   const v2 = votes[2]?.winner;
   const v3 = votes[3]?.winner;
+  const dual = evaluateDualImpactParadox(dualImpact?.posImpact || 0, dualImpact?.negCost || 0);
+
+  if (miracleTriggered) {
+    return {
+      id: 'ending_miracle',
+      badge: '萬分之一・5 分鐘前世紀創業者奇蹟線',
+      title: '《0.000001% 傳奇宇宙：改寫產業基準線》',
+      subtitle: '在前五分鐘內突破正常人不可能達到的極限槓桿，直接跳脫傳統競爭免疫週期！',
+      toneColor: '#F4C84C',
+      summary:
+        '極少數極端天才創業者才做得到的非線性躍遷：當別人還在擔心董事會與標準競爭時，你們已建立起無法忽視的通路與技術定價權，令市場徹底改以你們為圓心轉動！',
+      takeaway: '極端機率奇蹟在商場幾乎不可複製；多數企業仍須靠制度與雙極風險控管前行。',
+    };
+  }
+
+  if (dual.verdict === 'collapse_skip_pos') {
+    return {
+      id: 'ending_structural_collapse',
+      badge: '雙極悖論判定｜負 ≫ 正（直接略過正面成果）',
+      title: '《失血過多的輝煌標本》',
+      subtitle: '當負面摩擦大幅壓過正向價值，市場與董事會直接忽略所有產品美學',
+      toneColor: '#D95446',
+      summary:
+        '這正是商業冷酷的一課：即便商品結構漂亮、設計領先同業，當現金流失血、治理違規或內部信任赤字超過臨界差距，正面分數直接被市場略過歸零！',
+      takeaway: '商業沒有只看優點的世界；負面代價失控會把全部正面成果一起歸零。',
+    };
+  }
 
   if (v1 === 'B' && v2 === 'B' && product < 62) {
     return {
@@ -1572,9 +1852,15 @@ export function evaluateEnding(state) {
 
   return {
     id: 'ending_paradox',
-    badge: 'V1 核心結局 A｜最佳企管共識',
-    title: '《The Innovation Paradox：平衡的平台帝國》',
-    subtitle: '先求生存、做減法、快速停損，最終讓硬體與內容串成改變世界的平台',
+    badge: dual.skipNegative
+      ? '雙極判定｜正 ≫ 負（優勢壓倒略過爭議）'
+      : 'V1 核心結局 A｜最佳企管共識',
+    title: dual.skipNegative
+      ? '《The Innovation Paradox：劃時代敘事支配》'
+      : '《The Innovation Paradox：平衡的平台帝國》',
+    subtitle: dual.skipNegative
+      ? '正向商業勢能遠大於負面代價，市場直接寬容缺點並引爆平台帝國！'
+      : '先求生存、做減法、快速停損，最終讓硬體與內容串成改變世界的平台',
     toneColor: '#F4C84C',
     summary:
       '全班在關鍵危機時敢於做務實取捨（1997 先活下來＋2×2 減法），在失敗時果斷停損（G4 Cube），並把規格翻譯成人人聽得懂的價值（1,000 首歌放進口袋＋App Store 生態系）。這正印證第一組報告的總結：「讓他成功的特質，也正是讓他失敗的特質；創新必須搭配管理制度與市場驗證！」',

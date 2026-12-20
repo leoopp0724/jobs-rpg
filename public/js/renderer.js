@@ -1,4 +1,17 @@
-import { GRID, ROLES, CHARACTERS, SCENES, ACTS, ITEMS, STICKERS, UI_ICONS, GROUP_CREDITS } from './game-data.js';
+import {
+  GRID,
+  ROLES,
+  CHARACTERS,
+  SCENES,
+  SAT_MAPS,
+  ACTS,
+  ITEMS,
+  STICKERS,
+  UI_ICONS,
+  AUTHORITIES,
+  evaluateDualImpactParadox,
+  GROUP_CREDITS,
+} from './game-data.js';
 import { buildQrCanvas } from './qr-helper.js';
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -69,9 +82,9 @@ export class StageRenderer {
 
   preloadAssets() {
     const urls = {
-      act1: '/assets/act1_garage_map.jpg',
-      act2: '/assets/act2_exile_map.jpg',
-      act3: '/assets/act3_keynote_map.jpg',
+      act1: SAT_MAPS[1] || '/assets/act1_garage_map.jpg',
+      act2: SAT_MAPS[2] || '/assets/act2_exile_map.jpg',
+      act3: SAT_MAPS[3] || '/assets/act3_keynote_map.jpg',
       emblem: '/assets/jobs_hero_emblem.jpg',
     };
     for (const [k, src] of Object.entries(urls)) {
@@ -238,6 +251,59 @@ export class StageRenderer {
         ctx.strokeText(pop.text, pop.x, pop.y);
         ctx.fillStyle = pop.color;
         ctx.fillText(pop.text, pop.x, pop.y);
+        ctx.restore();
+      }
+    }
+
+    if (confettiOnly && this.state?.phase === 'ended') {
+      const secrets = this.state.truthRevealTimeline || [];
+      const dual = this.state.dualImpact;
+      if (secrets.length > 0) {
+        const cardW = 540;
+        const cardH = 124;
+        const cardX = W - cardW - 28;
+        const cardY = H - cardH - 54;
+        const idx = Math.floor((Date.now() / 4200) % secrets.length);
+        const item = secrets[idx];
+        ctx.save();
+        ctx.fillStyle = 'rgba(20, 23, 30, 0.92)';
+        roundRect(ctx, cardX, cardY, cardW, cardH, 14);
+        ctx.fill();
+        ctx.strokeStyle = item.isLie || item.betrayalTriggered ? '#D95446' : '#F4C84C';
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#F4C84C';
+        ctx.font = '800 13px "Noto Sans TC", sans-serif';
+        ctx.fillText(
+          `🕵️ NPC 陰暗面黑箱解密 (${idx + 1}/${secrets.length})｜${item.npcName} ${item.isLie ? '【當時其實在說謊！】' : ''}`,
+          cardX + 16,
+          cardY + 24
+        );
+        ctx.fillStyle = '#D9E0EB';
+        ctx.font = '600 12.5px "Noto Sans TC", sans-serif';
+        ctx.fillText(`表面回應：「${String(item.publicReply || '').slice(0, 34)}…」`, cardX + 16, cardY + 50);
+        ctx.fillStyle = '#FF9F89';
+        ctx.font = '700 12.5px "Noto Sans TC", sans-serif';
+        const innerLines = wrapTextLines(ctx, `真實內心戲：${item.privateThought || ''}`, cardW - 32);
+        innerLines.slice(0, 2).forEach((ln, i) => {
+          ctx.fillText(ln, cardX + 16, cardY + 76 + i * 20);
+        });
+        ctx.restore();
+      }
+      if (dual?.evaluation) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(32, 35, 38, 0.9)';
+        roundRect(ctx, 28, H - 98, 430, 44, 12);
+        ctx.fill();
+        ctx.strokeStyle = '#82A391';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#F4C84C';
+        ctx.font = '800 12.5px "Noto Sans TC", sans-serif';
+        ctx.fillText(`⚖️ 雙極結果 (+${dual.posImpact} / -${dual.negCost})：${dual.evaluation.label}`.slice(0, 42), 42, H - 72);
         ctx.restore();
       }
     }
@@ -1274,6 +1340,140 @@ export class StageRenderer {
       ctx.fillText(shortMsg, bx + (ic ? 30 : 11), by + bh / 2 + 0.5);
       ctx.restore();
     }
+
+    // 6b. Google Maps 衛星圖層專用疊層：玩家面朝第一人稱視野錐 + 即時📍定位分享連線 + 左上地圖搜尋膠囊 + 財經快訊跑馬燈
+    for (const p of this.state.players || []) {
+      const vp = this.visualPlayers.get(p.uid);
+      if (!vp || p.status === 'sleeping') continue;
+      const yaw = typeof p.yaw === 'number' ? p.yaw : 0;
+      ctx.save();
+      ctx.translate(vp.px, vp.py);
+      ctx.rotate(yaw);
+      const fovGrad = ctx.createRadialGradient(0, 0, 4, 0, 0, 48);
+      fovGrad.addColorStop(0, 'rgba(67, 140, 200, 0.34)');
+      fovGrad.addColorStop(1, 'rgba(67, 140, 200, 0)');
+      ctx.fillStyle = fovGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, 48, -0.45, 0.45);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const pins = this.state.locationPins || [];
+    for (const pin of pins) {
+      if (pin.act !== actNum) continue;
+      const age = now - pin.at;
+      if (age > 65_000) continue;
+      const px = GRID.OX + (pin.c + 0.5) * GRID.CELL;
+      const py = GRID.OY + (pin.r + 0.5) * GRID.CELL;
+      const targetPl = pin.toUid !== 'all' ? (this.state.players || []).find((x) => x.uid === pin.toUid) : null;
+      const tvp = targetPl ? this.visualPlayers.get(targetPl.uid) : null;
+
+      ctx.save();
+      if (tvp) {
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = '#D95446';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(tvp.px, tvp.py);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const pulseR = 14 + ((age % 1200) / 1200) * 20;
+      ctx.strokeStyle = 'rgba(217, 84, 70, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px, py, pulseR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Google Maps Drop Pin Shape
+      ctx.fillStyle = '#D95446';
+      ctx.beginPath();
+      ctx.arc(px, py - 14, 9, Math.PI, 0, false);
+      ctx.lineTo(px, py + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(px, py - 14, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.font = '800 11px "Noto Sans TC", sans-serif';
+      const lbl = `📍${pin.fromName}→${pin.toName}`;
+      const lw = ctx.measureText(lbl).width + 14;
+      ctx.fillStyle = 'rgba(255, 252, 246, 0.94)';
+      roundRect(ctx, px - lw / 2, py - 42, lw, 18, 9);
+      ctx.fill();
+      ctx.strokeStyle = '#D95446';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = '#202326';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(lbl, px, py - 33);
+      ctx.restore();
+    }
+
+    // Google Maps 地圖資訊膠囊 ＋ 矽谷財經新聞快訊 ＋ 5分鐘免疫／雙極天平微條
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 252, 246, 0.93)';
+    roundRect(ctx, 18, 66, 332, 28, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(32, 35, 38, 0.25)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#D95446';
+    ctx.font = '800 12px "Noto Sans TC", sans-serif';
+    ctx.fillText('📍 Cupertino 衛星圖', 28, 80);
+    ctx.fillStyle = '#333';
+    ctx.font = '600 11.5px "Noto Sans TC", sans-serif';
+    const modeLabel = this.state.gameMode === 'full' ? '完整版' : '15分精簡版';
+    const elapsedSec = this.state.elapsedSec || 0;
+    const minStr = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
+    ctx.fillText(`｜${modeLabel} ${minStr}`, 142, 80);
+
+    const isImm = Boolean(this.state.immunityActive && !this.state.miracleTriggered);
+    const pillColor = this.state.miracleTriggered ? '#F4C84C' : isImm ? '#D95446' : '#2E7D5B';
+    const pillTxt = this.state.miracleTriggered
+      ? '🌟 5分鐘前世紀奇蹟已改寫規則'
+      : isImm
+      ? '🛡️ 5:00 菁英免疫生效（拒絕口號）'
+      : '🔥 黃金紅利期（第 5 分後轉免疫）';
+    ctx.fillStyle = pillColor;
+    roundRect(ctx, 362, 66, 260, 28, 14);
+    ctx.fill();
+    ctx.fillStyle = this.state.miracleTriggered ? '#202326' : '#FFFFFF';
+    ctx.font = '800 11.5px "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(pillTxt, 492, 80);
+
+    const dual = this.state.dualImpact;
+    if (dual) {
+      ctx.fillStyle = 'rgba(20, 23, 30, 0.88)';
+      roundRect(ctx, 634, 66, 250, 28, 14);
+      ctx.fill();
+      ctx.fillStyle = '#F4C84C';
+      ctx.font = '700 11.5px "Noto Sans TC", sans-serif';
+      const aaplPrice = this.state.stocks?.AAPL?.price || 18;
+      ctx.fillText(`⚖️ +${dual.posImpact} / -${dual.negCost} · AAPL $${aaplPrice}`, 759, 80);
+    }
+
+    const newsTxt = this.state.newsTicker?.[0]?.text;
+    if (newsTxt) {
+      ctx.fillStyle = 'rgba(32, 35, 38, 0.90)';
+      roundRect(ctx, 896, 66, 368, 28, 14);
+      ctx.fill();
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#F4C84C';
+      ctx.font = '700 11.5px "Noto Sans TC", sans-serif';
+      ctx.fillText(newsTxt.length > 29 ? newsTxt.slice(0, 29) + '…' : newsTxt, 910, 80);
+    }
+    ctx.restore();
 
     // 7. 底部即時事件紀錄條 (674..720px)
     ctx.fillStyle = '#202326';
@@ -2465,48 +2665,70 @@ export class StageRenderer {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#F4C84C';
     ctx.font = '800 15px "Noto Sans TC", sans-serif';
-    ctx.fillText('📜 本場談判即時戰報', 68, logY + 28);
+    const dual = this.state.dualImpact;
+    const dualStr = dual
+      ? `⚖️ 雙極商業天平：正向 +${dual.posImpact} ／ 負面 -${dual.negCost}（${dual.evaluation?.label || ''}）`
+      : '📜 本場商業談判即時戰報';
+    ctx.fillText(dualStr.slice(0, 48), 68, logY + 28);
 
     const lr = b.lastResolved;
     if (lr) {
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '700 18px "Noto Sans TC", sans-serif';
-      const dmgTxt = `我方團隊說服輸出 ${lr.totalDmg} 點` + (lr.shieldBroken ? '（💥 擊破 Boss 心理護盾！）' : '');
+      ctx.font = '700 17.5px "Noto Sans TC", sans-serif';
+      const immBlocked = lr.blockedByImmunityCount ? `（⛔ ${lr.blockedByImmunityCount} 招遭免疫反彈！）` : '';
+      const dmgTxt = `我方團隊商業推動 ${lr.totalDmg} 點` + (lr.shieldBroken ? '（💥 擊破防線！）' : '') + immBlocked;
       ctx.fillText(dmgTxt, 68, logY + 62);
       ctx.fillStyle = '#F4C84C';
-      ctx.font = '600 15px "Noto Sans TC", sans-serif';
-      const sumLines = this.wrapCjkLines(ctx, lr.summary || lr.bossMove || '', 680, 2);
-      sumLines.forEach((s, i) => ctx.fillText(s, 68, logY + 94 + i * 26));
+      ctx.font = '600 14.5px "Noto Sans TC", sans-serif';
+      const moveLabel = lr.bossMove && typeof lr.bossMove === 'object' ? `${lr.bossMove.name}：${lr.bossMove.text || ''}` : lr.bossMove || '';
+      const sumLines = this.wrapCjkLines(ctx, lr.summary || moveLabel || '', 680, 2);
+      sumLines.forEach((s, i) => ctx.fillText(s, 68, logY + 94 + i * 24));
       if (lr.phaseTransformed) {
         ctx.fillStyle = '#FF7E6E';
         ctx.font = '800 15px "Noto Sans TC", sans-serif';
         ctx.fillText('⚡ BOSS 進入二階段狂暴形態！', 68, logY + 158);
-      } else if (lr.bossMove) {
+      } else if (moveLabel) {
         ctx.fillStyle = '#A8B7CC';
         ctx.font = '600 14px "Noto Sans TC", sans-serif';
-        ctx.fillText(`對手動向：${lr.bossMove}`.slice(0, 48), 68, logY + 158);
+        ctx.fillText(`對手動向：${moveLabel}`.slice(0, 50), 68, logY + 158);
       }
     } else {
       ctx.fillStyle = '#E6E2D8';
-      ctx.font = '600 17px "Noto Sans TC", sans-serif';
-      ctx.fillText(b.bossTitle || '談判開始！全班同學請用手機選擇「職能說服技」或「背包道具」出招！', 68, logY + 66);
+      ctx.font = '600 16.5px "Noto Sans TC", sans-serif';
+      ctx.fillText(b.bossTitle || '商業談判開始！請用手機選擇「職能籌碼技」或「稀有道具」出招！', 68, logY + 66);
       ctx.fillStyle = '#82A391';
-      ctx.font = '700 14.5px "Noto Sans TC", sans-serif';
-      ctx.fillText(`💡 提示：護盾擊破後，全隊說服傷害與企業指標加分大幅提升！`, 68, logY + 106);
+      ctx.font = '700 14px "Noto Sans TC", sans-serif';
+      ctx.fillText(`💡 正面過載會反噬、負極能淬鍊；正 ≫ 負時將直接略過負面代價！`, 68, logY + 106);
     }
 
-    // 右側手機指令提示卡
-    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    // 右側商業策略與權能提示卡
+    ctx.fillStyle = b.immunityActive ? 'rgba(217, 84, 70, 0.16)' : 'rgba(255,255,255,0.06)';
     roundRect(ctx, W - 442, logY + 18, 376, logH - 36, 12);
     ctx.fill();
-    ctx.fillStyle = '#F4C84C';
+    if (b.immunityActive) {
+      ctx.strokeStyle = '#D95446';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+    ctx.fillStyle = b.immunityActive ? '#FF9F89' : '#F4C84C';
     ctx.font = '800 14px "Noto Sans TC", sans-serif';
-    ctx.fillText('📱 學生手機戰術面板', W - 422, logY + 42);
+    ctx.fillText(b.immunityActive ? '🛡️ 第5分鐘免疫警報：禁止空口畫大餅！' : '📱 商業決策提示', W - 422, logY + 42);
     ctx.fillStyle = '#DCE2EC';
-    ctx.font = '600 13.5px "Noto Sans TC", sans-serif';
-    ctx.fillText('1. 點選任一【職務談判技】即可投入本回攻勢', W - 422, logY + 76);
-    ctx.fillText('2. 背包內的稀有道具可於此戰直接發揮神效！', W - 422, logY + 104);
-    ctx.fillText('3. 全員出招或倒數結束後將立刻演繹結算！', W - 422, logY + 132);
+    ctx.font = '600 13px "Noto Sans TC", sans-serif';
+    ctx.fillText(
+      b.immunityActive
+        ? '1. 需「技術壁壘 Lv.3+」或「槓桿 Lv.3+ / 權能」突破'
+        : '1. 點選任一【職務談判技】即可投入本回拉鋸',
+      W - 422,
+      logY + 76
+    );
+    const plunderAuth = b.plunderAuthority ? AUTHORITIES[b.plunderAuthority]?.name : null;
+    ctx.fillText(
+      plunderAuth ? `2. MVP 將掠奪稀缺權能【${plunderAuth}】` : '2. 結合公司現金流與稀缺道具效果極佳化',
+      W - 422,
+      logY + 104
+    );
+    ctx.fillText('3. 注意正負影響差值：正極過高也可能觸發反噬！', W - 422, logY + 132);
 
     this.updateAndDrawEffects(ctx, W, H, true);
     ctx.fillStyle = '#12151C';
@@ -2514,10 +2736,10 @@ export class StageRenderer {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#F4C84C';
     ctx.font = '700 13px "Noto Sans TC", sans-serif';
-    ctx.fillText('BATTLE｜', 20, H - 18);
+    ctx.fillText('COMMERCIAL DUEL｜', 20, H - 18);
     ctx.fillStyle = '#E2DDD4';
     ctx.font = '500 13.5px "Noto Sans TC", sans-serif';
-    ctx.fillText(this.state.logs?.[0]?.text || '', 96, H - 18);
+    ctx.fillText(this.state.logs?.[0]?.text || '', 156, H - 18);
     this.drawStageChatFeed(ctx, W, H, now, 44);
   }
 }

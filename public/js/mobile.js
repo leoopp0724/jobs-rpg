@@ -1038,16 +1038,42 @@ document.getElementById('inMobileChat')?.addEventListener('keydown', (e) => {
   }
 });
 
-// 支援桌機/筆電測試直接用鍵盤方向鍵 / WASD / 空白鍵操作手機端
+// 支援桌機/筆電測試直接用鍵盤 WASD / 方向鍵相對第一人稱走位 + Q/E 轉頭 + 空白鍵互動
+let v4Controller = null;
+
 window.addEventListener('keydown', (e) => {
   if (!myUid) return;
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
   if (latestState && latestState.phase !== 'playing') return;
-  if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { e.preventDefault(); sendMove(0, -1); }
-  else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { e.preventDefault(); sendMove(0, 1); }
-  else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { e.preventDefault(); sendMove(-1, 0); }
-  else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { e.preventDefault(); sendMove(1, 0); }
-  else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); client?.send({ type: 'player_interact' }); }
+  const fp = v4Controller?.getFpEngine?.();
+  const fpWrap = document.getElementById('fpStageWrap');
+  const inFpMode = Boolean(fp && fpWrap && !fpWrap.classList.contains('hidden'));
+
+  if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+    e.preventDefault();
+    if (inFpMode) fp.stepRelative(1, 0);
+    else sendMove(0, -1);
+  } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+    e.preventDefault();
+    if (inFpMode) fp.stepRelative(-1, 0);
+    else sendMove(0, 1);
+  } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+    e.preventDefault();
+    if (inFpMode) fp.stepRelative(0, -1);
+    else sendMove(-1, 0);
+  } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+    e.preventDefault();
+    if (inFpMode) fp.stepRelative(0, 1);
+    else sendMove(1, 0);
+  } else if (e.key === 'q' || e.key === 'Q') {
+    if (inFpMode) { e.preventDefault(); fp.turnBy(-Math.PI / 6); }
+  } else if (e.key === 'e' || e.key === 'E') {
+    if (inFpMode) { e.preventDefault(); fp.turnBy(Math.PI / 6); }
+  } else if (e.key === ' ' || e.key === 'Enter') {
+    e.preventDefault();
+    if (fp?.currentTarget) fp.triggerTargetAction(fp.currentTarget);
+    else client?.send({ type: 'player_interact' });
+  }
 });
 
 // 投票、劇情與對戰倒數每秒刷新
@@ -1057,6 +1083,46 @@ setInterval(() => {
   if (latestState?.phase === 'cutscene' && me) renderCutscenePanel(me);
   if (latestState?.phase === 'battle' && me) renderBattlePanel(me);
 }, 1000);
+
+// 載入 V4 第一人稱實景＋Minecraft PE 操控＋AI NPC 博弈＋企業定位訊息系統＋leoopp 測試中心
+import('./mobile-v4.js')
+  .then(({ initMobileV4 }) => {
+    v4Controller = initMobileV4({
+      getClient: () => client,
+      getState: () => latestState,
+      getMyUid: () => myUid,
+      sendMove,
+      showToast,
+      openStoryModal: typeof openStoryModal === 'function' ? openStoryModal : () => {},
+      escapeHtml,
+    });
+
+    let hookedWs = null;
+    let lastSeenServerNow = 0;
+    setInterval(() => {
+      if (client?.ws && client.ws !== hookedWs) {
+        hookedWs = client.ws;
+        hookedWs.addEventListener('message', (ev) => {
+          try {
+            const m = JSON.parse(ev.data);
+            v4Controller?.handleMessage?.(m);
+            if (m.type === 'joined' || m.type === 'state') {
+              setTimeout(() => v4Controller?.onStateUpdate?.(), 0);
+            }
+          } catch {
+            // ignore
+          }
+        });
+      }
+      if (latestState?.serverNow && latestState.serverNow !== lastSeenServerNow) {
+        lastSeenServerNow = latestState.serverNow;
+        v4Controller?.onStateUpdate?.();
+      }
+    }, 180);
+  })
+  .catch((err) => {
+    console.warn('V4 mobile module load warning:', err);
+  });
 
 // 個人成就雲端保存（延遲登入：點擊保存時觸發 Google 登入，並僅在登入後讀取個人成就文件）
 let mobileFbUser = null;
@@ -1122,4 +1188,5 @@ let mobileFbUser = null;
     statusEl.textContent = '目前僅於本場記錄成就';
   }
 })();
+
 

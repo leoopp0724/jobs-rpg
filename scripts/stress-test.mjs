@@ -545,10 +545,111 @@ async function run() {
   await postBattleVoteP;
   console.log('✅ 手機舞台動作、主持人改職、談判 BOSS 對戰與背包戰術道具實戰驗證通過');
 
+  // 14. 驗證 V4 企業模擬與測試權限：leoopp 登入、0.000001% 曲線、雙極悖論、GPS 定位、AI NPC 不洩漏陰暗面、雙版本切換與結局黑箱解密
+  const { LEVERAGE_TIERS: GD_TIERS, evaluateDualImpactParadox: GD_DUAL } = await import('../public/js/game-data.js');
+  assert.equal(GD_TIERS[10].ratePct, 0.000001);
+  assert.equal(GD_DUAL(100, 18).skipNegative, true);
+  assert.equal(GD_DUAL(15, 95).skipPositive, true);
+
+  // 完成第一幕投票切回可遊玩狀態以測試第一人稱轉向、突破訓練、股市與 NPC 對話
+  const act1EndVoteP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.phase === 'act_complete', 4000, 'Step14 act1 close vote');
+  pA.send(JSON.stringify({ type: 'player_vote', option: 'A' }));
+  pB.send(JSON.stringify({ type: 'player_vote', option: 'A' }));
+  await act1EndVoteP;
+
+  const act2ReadyP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.act === 2 && m.state.phase === 'playing', 4000, 'Step14 enter act 2');
+  scHost.send(JSON.stringify({ type: 'admin_action', action: 'next_act', skipIntro: true }));
+  await act2ReadyP;
+
+  // 測試雙版本切換 + 6:30 錄影配額目標
+  const modeP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.gameMode === '15min' && m.state.directorStatus?.videoTargetSec === 390, 4000, 'Step14 15min mode');
+  scHost.send(JSON.stringify({ type: 'admin_action', action: 'set_game_mode', gameMode: '15min' }));
+  await modeP;
+
+  // 測試開發者 leoopp 帳號登入
+  const pDev = new pA.constructor(pA.url);
+  await new Promise((res, rej) => {
+    pDev.once('open', res);
+    pDev.once('error', rej);
+  });
+  const devJoinedP = waitForMsg(pDev, (m) => m.type === 'joined', 4000, 'Step14 leoopp join');
+  pDev.send(JSON.stringify({ type: 'player_join', roomCode: pAJoined.roomCode, studentId: 'leoopp', nickname: '作者', deviceToken: 'dev-leoopp-tok' }));
+  const devJoined = await devJoinedP;
+  assert.equal(devJoined.isDev, true, 'leoopp login should grant isDev=true');
+
+  // 測試 Minecraft 第一人稱視角轉頭同步 + 傳送 GPS 定位訊息 + 槓桿突破訓練 + 合作
+  const yawSyncP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.players?.some((pl) => pl.uid === pAJoined.uid && Math.abs(pl.yaw - 1.25) < 0.05), 4000, 'Step14 yaw sync');
+  pA.send(JSON.stringify({ type: 'player_turn', yaw: 1.25 }));
+  await yawSyncP;
+
+  const dmPinP = waitForMsg(pB, (m) => m.type === 'dm_received' && Boolean(m.dm?.pin), 4000, 'Step14 GPS pin DM');
+  pA.send(JSON.stringify({ type: 'player_send_dm', toUid: pBPl.uid, text: '快看我座標來會合', shareLocation: true }));
+  const dmPin = await dmPinP;
+  assert.equal(dmPin.dm.pin.fromUid, pAJoined.uid);
+
+  const trainP = waitForMsg(pA, (m) => m.type === 'train_result', 4000, 'Step14 leverage train');
+  pA.send(JSON.stringify({ type: 'player_train_leverage' }));
+  await trainP;
+
+  // 測試自主 NPC 雙軌對話＋嚴格確認玩家看不到 privateThought 與 isLie，僅 leoopp 收到 debug secrets
+  let pASecretLeak = false;
+  const checkLeak = (raw) => {
+    const s = String(raw);
+    if (s.includes('privateThought') || s.includes('betrayalTriggered')) pASecretLeak = true;
+  };
+  pA.on('message', checkLeak);
+  const npcReplyP = waitForMsg(pA, (m) => m.type === 'npc_reply' && m.npcId === 'board', 6000, 'Step14 npc reply');
+  const devSecretP = waitForMsg(pDev, (m) => m.type === 'dev_debug_secrets' && (m.timeline || []).length > 0, 6000, 'Step14 dev secret peek');
+  pA.send(JSON.stringify({ type: 'player_npc_talk', npcId: 'board', text: '我股權很高而且你要完全聽我的，是不是想背後搞我？' }));
+  const npcReply = await npcReplyP;
+  assert.ok(npcReply.publicReply.length > 5);
+  assert.equal(npcReply.privateThought, undefined, 'Player reply MUST NOT contain privateThought');
+  const devSecretMsg = await devSecretP;
+  assert.ok(devSecretMsg.timeline.some((t) => Boolean(t.privateThought)));
+  pA.off('message', checkLeak);
+  assert.equal(pASecretLeak, false, 'Normal player socket must never receive NPC privateThought mid-game');
+
+  // 測試股市下單（私聊後疑似內線）＋ leoopp 調整數值與權能上限 1
+  pA.send(JSON.stringify({ type: 'player_stock_trade', ticker: 'AAPL', side: 'buy' }));
+  const authSetP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.players?.find((pl) => pl.uid === devJoined.uid)?.authority === 'reality_anchor', 4000, 'Step14 dev grant authority');
+  pDev.send(JSON.stringify({ type: 'dev_command', cmd: 'grant_authority', authId: 'reality_anchor' }));
+  await authSetP;
+
+  // 確認進行中時 truthRevealTimeline 必須為 null；推進至結局後才解封真相解密
+  const midCheckP = waitForMsg(pA, (m) => m.type === 'state', 4000, 'Step14 mid truth null check');
+  pA.send(JSON.stringify({ type: 'player_turn', yaw: 1.3 }));
+  const midState = await midCheckP;
+  assert.equal(midState.state.truthRevealTimeline, null, 'truthRevealTimeline must stay hidden before ending');
+
+  const act3ReadyP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.act === 3, 4000, 'Step14 act 3');
+  pDev.send(JSON.stringify({ type: 'dev_command', cmd: 'jump_act', act: 3 }));
+  await act3ReadyP;
+
+  const openV3P = waitForMsg(scHost, (m) => m.type === 'state' && m.state.phase === 'voting', 4000, 'Step14 open vote 3');
+  scHost.send(JSON.stringify({ type: 'admin_action', action: 'open_vote' }));
+  await openV3P;
+
+  const act3EndedP = waitForMsg(
+    pA,
+    (m) => m.type === 'state' && m.state.phase === 'ended' && Array.isArray(m.state.truthRevealTimeline),
+    4000,
+    'Step14 Act 3 vote -> ended + Truth Reveal'
+  );
+  pA.send(JSON.stringify({ type: 'player_vote', option: 'A' }));
+  pB.send(JSON.stringify({ type: 'player_vote', option: 'A' }));
+  pDev.send(JSON.stringify({ type: 'player_vote', option: 'A' }));
+  setTimeout(() => {
+    if (scHost.readyState === 1) scHost.send(JSON.stringify({ type: 'admin_action', action: 'close_vote' }));
+  }, 200);
+  const endedState = await act3EndedP;
+  assert.ok(endedState.state.truthRevealTimeline.length >= 1, 'Truth Reveal unlocks cleanly at game end!');
+  console.log('✅ V4 全部擴充機制（leoopp測試帳號／0.000001%曲線／第一人稱轉向／GPS定位卡／NPC雙腦不外洩／黑箱大公開）驗證通過');
+
+  pDev.close();
   pA.close();
   pB.close();
   scHost.close();
-  console.log('🎉 全部 40 人壓力測試、智慧隊友協力、劇情劇場、地圖封鎖與談判戰驗證完美通過！');
+  console.log('🎉 全部 40 人壓力測試與 V4 第一人稱商業模擬驗證完美通過！');
 }
 
 run().catch((err) => {

@@ -1313,4 +1313,302 @@ body.mobile-page .vote-mobile-card {
   flex-shrink: 0;
 }
 
+/* ================= V4 第一人稱實景 ＋ Minecraft PE 操控 ＋ 企業模組樣式 ================= */
+.fp-viewport-section {
+  margin-bottom: 10px;
+}
+
+.fp-stage-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border: var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #202326;
+  box-shadow: var(--shadow);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fp-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+/* Minecraft 手機版（PE）左下角半透明十字方向鍵 */
+.mc-dpad {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: grid;
+  grid-template-columns: repeat(3, 38px);
+  grid-template-rows: repeat(3, 38px);
+  gap: 2px;
+  z-index: 6;
+  touch-action: none;
+}
+
+.mc-key {
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  background: rgba(24, 26, 32, 0.58);
+  color: #FFFFFF;
+  font-size: 0.9rem;
+  font-weight: 800;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(2px);
+  touch-action: none;
+}
+
+.mc-key:active {
+  background: rgba(244, 200, 76, 0.86);
+  color: #202326;
+}
+
+.mc-up { grid-column: 2; grid-row: 1; }
+.mc-left { grid-column: 1; grid-row: 2; }
+.mc-mid { grid-column: 2; grid-row: 2; font-size: 0.72rem; background: rgba(244, 119, 66, 0.55); }
+.mc-right { grid-column: 3; grid-row: 2; }
+.mc-down { grid-column: 2; grid-row: 3; }
+
+.mc-right-pad {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  z-index: 6;
+}
+
+.mc-turn-btn {
+  width: 38px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  background: rgba(24, 26, 32, 0.62);
+  color: #FFFFFF;
+  font-weight: 900;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.mc-act-btn {
+  border: 1.5px solid rgba(255, 255, 255, 0.62);
+  background: rgba(244, 119, 66, 0.88);
+  color: #FFFFFF;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mc-pin-btn {
+  background: rgba(67, 140, 200, 0.88);
+}
+
+/* V4 企業決策分頁區 */
+.v4-deck {
+  background: var(--bg);
+  border: var(--border);
+  border-radius: 14px;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+.v4-corp-hud {
+  background: #FFFFFF;
+  border: 1.5px solid rgba(32, 35, 38, 0.16);
+  border-radius: 10px;
+  padding: 7px 9px;
+  margin-bottom: 8px;
+  font-size: 0.75rem;
+}
+
+.v4-hud-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.v4-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  background: #ECE7DC;
+  color: var(--ink);
+}
+.v4-pill.gold { background: var(--gold); color: #202326; }
+.v4-pill.red { background: #FCE4E1; color: #B4372B; }
+.v4-pill.sage { background: #E1EFE6; color: #246347; }
+
+.v4-tabs {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.v4-tab-btn {
+  flex: 1;
+  min-width: 70px;
+  border: var(--border);
+  background: #FFFFFF;
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 6px 5px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.v4-tab-btn.is-active {
+  background: var(--ink);
+  color: var(--gold);
+}
+
+.v4-chip-row {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+}
+
+.v4-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1.5px solid rgba(32, 35, 38, 0.28);
+  background: #FFFFFF;
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.v4-chip.is-selected {
+  background: var(--gold);
+  border-color: var(--ink);
+}
+
+.v4-npc-header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  background: #FFFFFF;
+  border-radius: 10px;
+  padding: 7px;
+  border: 1.5px solid rgba(32, 35, 38, 0.14);
+  margin-bottom: 6px;
+}
+
+.v4-npc-log {
+  max-height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: #FFFFFF;
+  border-radius: 10px;
+  border: 1.5px solid rgba(32, 35, 38, 0.14);
+  padding: 7px;
+  margin-bottom: 6px;
+}
+
+.v4-chat-bubble {
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+.v4-chat-bubble.is-me { background: #ECF3FA; align-self: flex-end; max-width: 92%; }
+.v4-chat-bubble.is-npc { background: #FBF4E4; align-self: flex-start; max-width: 94%; border-left: 3px solid var(--orange); }
+.v4-effect-note { font-size: 0.68rem; color: #2E7D5B; font-weight: 700; margin-top: 3px; }
+
+.v4-npc-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.v4-opt-btn {
+  border: 1.5px solid rgba(32, 35, 38, 0.28);
+  background: #FFFFFF;
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+.v4-opt-btn:hover { background: #FFF4D4; }
+
+.v4-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: var(--border);
+  border-radius: 9px;
+  padding: 6px 9px;
+  font-size: 0.78rem;
+  background: #FFFFFF;
+  color: var(--ink);
+}
+
+.v4-dm-inbox {
+  max-height: 155px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v4-dm-card {
+  background: #FFFFFF;
+  border: 1.5px solid rgba(32, 35, 38, 0.16);
+  border-radius: 9px;
+  padding: 7px 9px;
+}
+.v4-dm-card.has-pin { border-color: #D95446; background: #FFF7F5; }
+
+.v4-subbox {
+  background: #FFFFFF;
+  border: 1.5px solid rgba(32, 35, 38, 0.18);
+  border-radius: 10px;
+  padding: 8px;
+}
+
+.v4-stock-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 0;
+  border-top: 1px dashed rgba(32, 35, 38, 0.14);
+}
+
+.v4-panel.hidden,
+.v4-hidden-classic,
+.fp-stage-wrap.hidden {
+  display: none !important;
+}
+
+
+
 

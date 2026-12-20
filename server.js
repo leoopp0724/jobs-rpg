@@ -22,9 +22,23 @@ import {
   TRIVIA,
   ITEMS,
   STICKERS,
+  GAME_MODES,
+  LEVERAGE_TIERS,
+  FAIL_FLAVORS,
+  ERA_TRENDS,
+  STOCK_MARKETS,
+  CORPORATE_LAWS,
+  AUTHORITIES,
+  NPC_PUBLIC_CAST,
+  NPC_QUICK_OPTIONS,
+  evaluateDualImpactParadox,
   evaluateEnding,
   GROUP_CREDITS,
 } from './public/js/game-data.js';
+import {
+  evaluateNpcTurn,
+  NPC_HIDDEN_PROFILES,
+} from './server/npc-ai.js';
 import {
   sanitizeNickname,
   validateStudentId,
@@ -103,6 +117,326 @@ function getActWalkableSet(actNum, unlockedGates, sealedZones = new Set()) {
     }
   }
   return merged;
+}
+
+function ensurePlayerCorporateFields(p, forceDev = false) {
+  if (!p) return p;
+  if (forceDev || String(p.studentId || '').toUpperCase() === 'LEOOPP') {
+    p.isDev = true;
+  } else if (typeof p.isDev !== 'boolean') {
+    p.isDev = false;
+  }
+  if (typeof p.yaw !== 'number') p.yaw = 0;
+  if (typeof p.cash !== 'number') p.cash = 35;
+  if (typeof p.leverageLevel !== 'number') p.leverageLevel = 0;
+  if (typeof p.valuationMult !== 'number') {
+    p.valuationMult = LEVERAGE_TIERS[Math.min(10, Math.max(0, p.leverageLevel))]?.mult || 1.0;
+  }
+  if (typeof p.techMoat !== 'number') p.techMoat = p.role === 'hardware' ? 2 : 1;
+  if (typeof p.boardEquity !== 'number') p.boardEquity = p.role === 'ops' ? 12 : 8;
+  if (p.authority === undefined) p.authority = null;
+  if (!p.portfolio || typeof p.portfolio !== 'object') {
+    p.portfolio = { AAPL: 0, NEXT_PIXAR: 0, WINTEL_HEDGE: 0 };
+  }
+  if (typeof p.auditRisk !== 'number') p.auditRisk = 0;
+  if (typeof p.recentInsiderTipAt !== 'number') p.recentInsiderTipAt = 0;
+  if (typeof p.tradeFreezeUntil !== 'number') p.tradeFreezeUntil = 0;
+  if (!p.npcChats || typeof p.npcChats !== 'object') p.npcChats = {};
+  if (typeof p.lastNpcAt !== 'number') p.lastNpcAt = 0;
+  if (typeof p.battleDamageScore !== 'number') p.battleDamageScore = 0;
+  return p;
+}
+
+function ensureRoomCorporateState(room) {
+  if (!room) return room;
+  const now = Date.now();
+  if (!room.gameMode || !GAME_MODES[room.gameMode]) room.gameMode = '15min';
+  if (room.gameStartedAt === undefined) room.gameStartedAt = null;
+  if (typeof room.immunityActive !== 'boolean') room.immunityActive = false;
+  if (typeof room.miracleTriggered !== 'boolean') room.miracleTriggered = false;
+  if (!room.dualImpact || typeof room.dualImpact !== 'object') {
+    room.dualImpact = { posImpact: 22, negCost: 10, lastAlert: '' };
+  }
+  if (!Array.isArray(room.newsTicker)) {
+    room.newsTicker = [
+      { id: 'init', text: '📰 【矽谷快訊】1976 洛斯阿托斯車庫集結中，各職能股東已準備入場！', at: now },
+    ];
+  }
+  if (!room.stocks || typeof room.stocks !== 'object') {
+    room.stocks = {
+      AAPL: { price: STOCK_MARKETS.AAPL.basePrice, deltaPct: 0, history: [STOCK_MARKETS.AAPL.basePrice] },
+      NEXT_PIXAR: { price: STOCK_MARKETS.NEXT_PIXAR.basePrice, deltaPct: 0, history: [STOCK_MARKETS.NEXT_PIXAR.basePrice] },
+      WINTEL_HEDGE: { price: STOCK_MARKETS.WINTEL_HEDGE.basePrice, deltaPct: 0, history: [STOCK_MARKETS.WINTEL_HEDGE.basePrice] },
+    };
+  }
+  if (!Array.isArray(room.directMessages)) room.directMessages = [];
+  if (!Array.isArray(room.locationPins)) room.locationPins = [];
+  if (!Array.isArray(room.coopDeals)) room.coopDeals = [];
+  if (!Array.isArray(room.legalNotices)) room.legalNotices = [];
+  if (!(room.npcMemories instanceof Map)) room.npcMemories = new Map();
+  if (!Array.isArray(room.npcSecretTimeline)) room.npcSecretTimeline = [];
+  if (!room.authorityOwners || typeof room.authorityOwners !== 'object') room.authorityOwners = {};
+  if (!room.director || typeof room.director !== 'object') {
+    room.director = { lastProgressAt: now, nudgeCount: 0, estimatedVideoSec: 18 };
+  }
+  for (const p of room.players.values()) {
+    ensurePlayerCorporateFields(p);
+  }
+  return room;
+}
+
+function pushNewsTicker(room, text) {
+  ensureRoomCorporateState(room);
+  room.newsTicker.unshift({
+    id: crypto.randomBytes(3).toString('hex'),
+    text: String(text || '').slice(0, 140),
+    at: Date.now(),
+  });
+  if (room.newsTicker.length > 10) room.newsTicker.length = 10;
+}
+
+function bumpDirectorActivity(room, clipSec = 14) {
+  ensureRoomCorporateState(room);
+  room.director.lastProgressAt = Date.now();
+  const modeCfg = GAME_MODES[room.gameMode] || GAME_MODES['15min'];
+  const cap = modeCfg.videoTargetSec || 390;
+  room.director.estimatedVideoSec = Math.min(cap + 25, (room.director.estimatedVideoSec || 18) + clipSec);
+}
+
+function updateStockPrices(room) {
+  ensureRoomCorporateState(room);
+  const { product, survival, team } = room.metrics;
+  const dual = room.dualImpact;
+  const miracleBoost = room.miracleTriggered ? 18 : 0;
+
+  const targets = {
+    AAPL: Math.max(6, Math.round(10 + product * 0.22 + (dual.posImpact - dual.negCost) * 0.14 + miracleBoost)),
+    NEXT_PIXAR: Math.max(5, Math.round(8 + (team * 0.14) + (room.act === 2 ? 9 : 4) + (dual.negCost > 40 ? 6 : 0))),
+    WINTEL_HEDGE: Math.max(5, Math.round(18 - (survival - 50) * 0.22 + (dual.negCost * 0.15) - miracleBoost * 0.5)),
+  };
+
+  for (const k of Object.keys(targets)) {
+    const cur = room.stocks[k];
+    const nextP = targets[k];
+    const prevP = cur.price || nextP;
+    cur.deltaPct = prevP > 0 ? Math.round(((nextP - prevP) / prevP) * 100) : 0;
+    cur.price = nextP;
+    cur.history.push(nextP);
+    if (cur.history.length > 16) cur.history.shift();
+  }
+}
+
+function applyDualImpact(room, posDelta = 0, negDelta = 0, contextLabel = '') {
+  ensureRoomCorporateState(room);
+  const d = room.dualImpact;
+  d.posImpact = Math.max(0, Math.min(140, Math.round(d.posImpact + posDelta)));
+  d.negCost = Math.max(0, Math.min(140, Math.round(d.negCost + negDelta)));
+  const evalResult = evaluateDualImpactParadox(d.posImpact, d.negCost);
+
+  if (evalResult.extraNegPenalty > 0 && d.negCost < 55) {
+    d.negCost += evalResult.extraNegPenalty;
+    pushNewsTicker(room, '⚠️ 【悖論警示】極致完美主義過載，誘發供應鏈定價與團隊磨損反噬！');
+  }
+  if (evalResult.growthBonus > 0 && !room._negGrowthGranted) {
+    room._negGrowthGranted = true;
+    for (const p of room.players.values()) p.techMoat = (p.techMoat || 1) + 1;
+    pushNewsTicker(room, '🔥 【負極淬鍊】企業在挫敗中練就停損抗體，全員技術壁壘 +1！');
+  }
+  d.lastAlert = evalResult.alerts[0] || evalResult.label;
+  if (contextLabel) {
+    pushLog(room, `⚖️ 雙極商業變動（${contextLabel}）：正面 ${d.posImpact} ／ 負面 ${d.negCost} → ${evalResult.label}`, 'info');
+  }
+  updateStockPrices(room);
+  return evalResult;
+}
+
+function triggerFiveMinImmunity(room, manual = false) {
+  ensureRoomCorporateState(room);
+  if (room.immunityActive) return false;
+  room.immunityActive = true;
+  bumpDirectorActivity(room, 18);
+  setStoryBeat(room, {
+    badge: manual ? '主持人切換轉折｜畫大餅免疫' : '5:00 時代轉折｜菁英畫大餅免疫啟動！',
+    title: '華爾街與董事會不再吃口號這一套！',
+    detail: '即日起純靠喊口號與高風險炫耀全數跳「IMMUNE」！請拿出【技術壁壘 Lv.3+】、【4x 估值槓桿】、停損治理或【唯一權能】破局！',
+    actor: '時代趨勢導演',
+    speakerId: 'board',
+  });
+  pushNewsTicker(room, '🚨 【5 分鐘轉折】董事會開啟「畫大餅抗體」：沒有真壁壘與現金流的承諾全部免疫無效！');
+  pushLog(room, '🛡️ 第 5 分鐘商業免疫機制啟動：純吹噓承諾全面無效，請改用真實商業實力與團隊協作！', 'warn');
+  updateStockPrices(room);
+  return true;
+}
+
+function triggerPreFiveMiracle(room, player) {
+  ensureRoomCorporateState(room);
+  if (room.miracleTriggered) return;
+  room.miracleTriggered = true;
+  room.immunityActive = false;
+  bumpDirectorActivity(room, 22);
+  applyDualImpact(room, 48, -10, '5分鐘前世紀奇蹟');
+  applyMetricsDelta(room, { product: 22, survival: 20, team: 8 });
+  setStoryBeat(room, {
+    badge: '0.000001% 傳奇突破｜5 分鐘前世紀奇蹟！',
+    title: `${player.nickname} 達成《+8 矽谷神話槓桿》改寫時代規則！`,
+    detail: '在傳統勢力還來不及祭出「5 分鐘免疫條款」前，已憑非線性資本奇蹟鎖死全市場通路與晶片供給！',
+    actor: player.nickname,
+    speakerId: 'jobs_keynote',
+  });
+  pushNewsTicker(room, `🌟 【世紀頭條】${player.nickname} 達成 5 分鐘前極端奇蹟槓桿，市場估值失控飆漲！`);
+  pushLog(room, `🌟 奇蹟觸發！${player.nickname} 在 5 分鐘前突破正常人不可能達到的極限！`, 'act');
+}
+
+function grantAuthority(room, player, authId, sourceText) {
+  ensureRoomCorporateState(room);
+  const def = AUTHORITIES[authId];
+  if (!def || !player) return false;
+  if (player.authority && player.authority !== authId) {
+    // 每人至多持有 1 個權能；先自動卸下舊的或記錄交替
+    if (room.authorityOwners[player.authority] === player.uid) {
+      delete room.authorityOwners[player.authority];
+    }
+  }
+  const prevOwnerUid = room.authorityOwners[authId];
+  if (prevOwnerUid && prevOwnerUid !== player.uid && room.players.has(prevOwnerUid)) {
+    const prev = room.players.get(prevOwnerUid);
+    if (prev.authority === authId) prev.authority = null;
+  }
+  player.authority = authId;
+  room.authorityOwners[authId] = player.uid;
+  bumpDirectorActivity(room, 14);
+  setStoryBeat(room, {
+    badge: '稀缺唯一權能覺醒！',
+    title: `${player.nickname} 奪得【${def.name}】`,
+    detail: `${sourceText}（每人限持 1 個權能，可在手機談判／決策欄啟動！）`,
+    actor: player.nickname,
+    speakerId: '',
+  });
+  pushNewsTicker(room, `⚡ 【權能移轉】${player.nickname} 掌握全場稀缺唯一權能【${def.name}】！`);
+  pushLog(room, `👑 ${player.nickname} 獲得唯一權能【${def.name}】（${sourceText}）`, 'act');
+  return true;
+}
+
+function executeNpcCorporateAction(room, npcId, player, chosenAction) {
+  ensureRoomCorporateState(room);
+  const npcName = NPC_PUBLIC_CAST[npcId]?.name || npcId;
+  const now = Date.now();
+  let publicEffect = '';
+
+  switch (chosenAction) {
+    case 'open_hardware_door': {
+      const actDef = ACTS[room.act];
+      const nextGateNode = actDef?.nodes?.find((n) => n.unlocksGate && !room.unlockedGates.has(n.unlocksGate));
+      if (nextGateNode) {
+        room.unlockedGates.add(nextGateNode.unlocksGate);
+        publicEffect = `${npcName} 默默替團隊打開了【${nextGateNode.title}】的技術實驗閘門！`;
+      } else {
+        player.techMoat = (player.techMoat || 1) + 1;
+        publicEffect = `${npcName} 分享了車庫焊接筆記（技術壁壘 +1）`;
+      }
+      break;
+    }
+    case 'boost_tech_moat':
+    case 'share_circuit_blueprint': {
+      player.techMoat = (player.techMoat || 1) + 1;
+      applyDualImpact(room, 8, 0);
+      publicEffect = `${npcName} 交付底層技術檢核資料（你的技術壁壘 +1，全隊正面 +8）`;
+      break;
+    }
+    case 'quiet_strike': {
+      applyMetricsDelta(room, { team: -5, survival: -3 });
+      applyDualImpact(room, 0, 10);
+      pushNewsTicker(room, `⚠️ 【內部風聲】工程骨幹 ${npcName} 對強硬施壓不滿，暫停部分調校協作（負面摩擦 +10）`);
+      publicEffect = `${npcName} 沉默離席，市場察覺研發進度放緩（負面摩擦 +10）`;
+      break;
+    }
+    case 'approve_marketing_cash': {
+      player.cash += 12;
+      applyMetricsDelta(room, { survival: 4 });
+      publicEffect = `${npcName} 核准了一筆 $12M 通路合作款入帳`;
+      break;
+    }
+    case 'freeze_rd_budget': {
+      player.cash = Math.max(0, player.cash - 10);
+      applyDualImpact(room, 0, 12);
+      pushNewsTicker(room, `🧊 【董事會公文】${npcName} 以財務紀律為由凍結部分研發款項（-$10M）`);
+      publicEffect = `${npcName} 轉身發出一紙預算凍結公文（資金 -$10M，負面摩擦 +12）`;
+      break;
+    }
+    case 'secret_board_lobby': {
+      applyMetricsDelta(room, { team: -4 });
+      player.recentInsiderTipAt = now;
+      publicEffect = `${npcName} 看似安撫了你，但會議室氣氛微妙降溫`;
+      break;
+    }
+    case 'backstab_memo': {
+      player.boardEquity = Math.max(2, player.boardEquity - 4);
+      applyDualImpact(room, 0, 14);
+      pushNewsTicker(room, `🗡️ 【董事備忘錄外流】一份質疑專案失控的內部信件讓部分股東倒戈（股權話語權 -4%）！`);
+      publicEffect = `會議剛結束，一份匿名備忘錄就在董事群傳開（你的股權話語權 -4%）`;
+      break;
+    }
+    case 'inject_angel_cash': {
+      player.cash += 15;
+      applyDualImpact(room, 10, 0);
+      publicEffect = `${npcName} 簽署過橋融資，注入 $15M 營運資金`;
+      break;
+    }
+    case 'trigger_sec_audit': {
+      player.auditRisk += 2;
+      player.tradeFreezeUntil = now + 35_000;
+      player.cash = Math.max(0, player.cash - 10);
+      pushNewsTicker(room, `⚖️ 【合規稽核快報】監管部門抽查異常交易，${player.nickname} 遭停權交易 35 秒！`);
+      publicEffect = `${npcName} 當場啟動合規稽核：交易鎖定 35 秒且罰款 $10M！`;
+      break;
+    }
+    case 'demand_equity_cut': {
+      player.boardEquity = Math.max(2, player.boardEquity - 3);
+      publicEffect = `${npcName} 要求重估保護條款（你的股權話語權 -3%）`;
+      break;
+    }
+    case 'withhold_funding': {
+      applyDualImpact(room, 0, 6);
+      publicEffect = `${npcName} 決定暫緩所有增資審核（負面 +6）`;
+      break;
+    }
+    case 'offer_poison_deal': {
+      player.cash += 14;
+      player.recentInsiderTipAt = now;
+      applyDualImpact(room, 6, 10);
+      publicEffect = `${npcName} 端出急用 $14M 和解金條件（附帶隱藏標準綁定風險）`;
+      break;
+    }
+    case 'grant_office_lifeline': {
+      applyMetricsDelta(room, { survival: 8 });
+      applyDualImpact(room, 12, 2);
+      publicEffect = `${npcName} 點頭考慮維持關鍵軟體授權相容性（商業存活 +8）`;
+      break;
+    }
+    case 'market_pressure': {
+      applyDualImpact(room, 0, 8);
+      publicEffect = `${npcName} 同步宣布降價授權策略，對你方形成市場壓力（負面 +8）`;
+      break;
+    }
+    case 'unlock_design_vault':
+    case 'boost_product_polish': {
+      applyMetricsDelta(room, { product: 6 });
+      applyDualImpact(room, 12, 0);
+      publicEffect = `${npcName} 開放關鍵工業工藝參數（產品極致 +6、正面 +12）`;
+      break;
+    }
+    case 'perfection_overreach': {
+      applyMetricsDelta(room, { product: 4, survival: -4 });
+      applyDualImpact(room, 14, 12);
+      publicEffect = `${npcName} 堅持超高難度無接縫工藝，質感飆升但良率成本急增`;
+      break;
+    }
+    default:
+      publicEffect = '';
+  }
+
+  updateStockPrices(room);
+  return publicEffect;
 }
 
 function sealRoomAndEvacuate(room, sealInfo) {
@@ -682,6 +1016,7 @@ function checkBattleEarlyResolve(room) {
 }
 
 function resolveBattleRound(room, forceVictory = false) {
+  ensureRoomCorporateState(room);
   const ab = room.activeBattle;
   if (!ab || room.phase !== 'battle') return;
   const def = BATTLES[ab.id];
@@ -695,21 +1030,42 @@ function resolveBattleRound(room, forceVictory = false) {
   let totalShieldBreak = 0;
   let nextTurnBuff = 0;
   let immune = ab.immuneThisTurn;
+  let negDamageThisTurn = 0;
+  let posGainThisTurn = 0;
+  let blockedByImmunityCount = 0;
   const combinedDelta = { product: 0, survival: 0, team: 0 };
   const highlightLog = [];
   const subs = Array.from(ab.submissions.entries());
 
   if (subs.length === 0 && !forceVictory) {
-    // 沒人出手也給小幅團隊壓力提醒，進入下一回合
-    highlightLog.push('本回合無人遞交談判牌');
+    highlightLog.push('本回合無人遞交商業談判牌');
+    negDamageThisTurn += 4;
   }
 
   const count = Math.max(1, subs.length);
   const scaleFactor = count <= 2 ? 2.15 : count <= 6 ? 1.45 : 4.2 / Math.sqrt(count);
   const buffMult = 1 + (ab.buffNextTurnPct || 0) / 100;
+  const immunityActive = Boolean(room.immunityActive && !room.miracleTriggered);
+  let anchorPierced = false;
+
+  // 若本回合有人擁有「現實定錨權能」，直接替全員撕裂畫大餅免疫防線
+  for (const [uid] of subs) {
+    const p = room.players.get(uid);
+    if (p?.authority === 'reality_anchor') {
+      anchorPierced = true;
+      highlightLog.push(`👑 ${p.nickname} 發動【現實定錨權能】強行穿透對手免疫！`);
+    }
+    if (p?.authority === 'think_different' && room.dualImpact.negCost > 15) {
+      room.dualImpact.negCost = Math.max(0, Math.round(room.dualImpact.negCost * 0.45));
+      highlightLog.push(`🌟 ${p.nickname} 發動【Think Different 歸零權】大幅清除累積負面摩擦！`);
+    }
+  }
 
   for (const [uid, sub] of subs) {
     const player = room.players.get(uid);
+    ensurePlayerCorporateFields(player);
+    const multBonus = Math.min(2.6, 1 + Math.log2(Math.max(1, player?.valuationMult || 1)) * 0.25);
+
     if (sub.kind === 'item') {
       const it = ITEMS[sub.id];
       const eff = it?.battleEffect;
@@ -718,7 +1074,23 @@ function resolveBattleRound(room, forceVictory = false) {
           if (!player.battleUsedItems) player.battleUsedItems = new Set();
           player.battleUsedItems.add(sub.id);
         }
-        rawDmg += (eff.power || 0) * (count <= 2 ? 1.35 : 0.85);
+        const isPureHypeItem = sub.id === 'distortion_badge' || sub.id === 'turtleneck';
+        if (
+          immunityActive &&
+          !anchorPierced &&
+          isPureHypeItem &&
+          (player?.techMoat || 1) < 3 &&
+          (player?.leverageLevel || 0) < 3
+        ) {
+          blockedByImmunityCount++;
+          negDamageThisTurn += 3;
+          highlightLog.push(`🛡️ ${sub.actorName} 的【${it.name}】遭畫大餅免疫反彈！`);
+          continue;
+        }
+        const dealt = (eff.power || 0) * (count <= 2 ? 1.35 : 0.85) * multBonus;
+        rawDmg += dealt;
+        posGainThisTurn += Math.round(dealt * 0.14);
+        if (player) player.battleDamageScore = (player.battleDamageScore || 0) + dealt;
         totalShieldBreak += eff.shieldBreak || 0;
         if (eff.buffAllPct) nextTurnBuff = Math.max(nextTurnBuff, eff.buffAllPct);
         if (eff.immuneTurns) immune = true;
@@ -733,8 +1105,26 @@ function resolveBattleRound(room, forceVictory = false) {
       const roleDef = ROLES[sub.role] || ROLES.hardware;
       const skill = roleDef.battleSkills?.find((s) => s.id === sub.id);
       if (skill) {
-        const weakBonus = def.weakRole === sub.role ? 1.3 : 1.0;
-        rawDmg += (skill.dmg || 20) * scaleFactor * weakBonus;
+        const isHypeSkill = sub.id === 'st_pitch' || sub.id === 'ds_empathy' || sub.id === 'ds_craft';
+        if (
+          immunityActive &&
+          !anchorPierced &&
+          isHypeSkill &&
+          (player?.techMoat || 1) < 3 &&
+          (player?.leverageLevel || 0) < 3
+        ) {
+          blockedByImmunityCount++;
+          negDamageThisTurn += 4;
+          if (highlightLog.length < 4) {
+            highlightLog.push(`⛔ ${sub.actorName}「${skill.name}」觸發免疫無效！需技術壁壘 Lv.3+`);
+          }
+          continue;
+        }
+        const weakBonus = def.weakRole === sub.role ? 1.35 : 1.0;
+        const dealt = (skill.dmg || 20) * scaleFactor * weakBonus * multBonus;
+        rawDmg += dealt;
+        posGainThisTurn += Math.round(dealt * 0.12);
+        if (player) player.battleDamageScore = (player.battleDamageScore || 0) + dealt;
         if (skill.shieldBreak) totalShieldBreak = Math.max(totalShieldBreak, skill.shieldBreak);
         if (skill.buffAllPct) nextTurnBuff = Math.max(nextTurnBuff, skill.buffAllPct);
         if (skill.delta) {
@@ -750,11 +1140,20 @@ function resolveBattleRound(room, forceVictory = false) {
     }
   }
 
+  if (blockedByImmunityCount > 0) {
+    pushNewsTicker(
+      room,
+      `⛔ 【免疫反噬】${blockedByImmunityCount} 位同學純畫大餅提案遭菁英駁回！請切換停損、技術壁壘或高槓桿談判！`
+    );
+  }
+
   // 護盾減傷邏輯：有護盾時先扣護盾，破盾後剩餘火力直貫本體
   const shieldBroken = Math.min(ab.shield, totalShieldBreak);
   ab.shield = Math.max(0, ab.shield - totalShieldBreak);
   const dmgMultiplier = ab.shield > 0 ? 0.55 * buffMult : 1.15 * buffMult;
-  const totalDmg = forceVictory ? ab.hp : Math.max(subs.length ? 25 : 0, Math.round(rawDmg * dmgMultiplier));
+  const totalDmg = forceVictory
+    ? ab.hp
+    : Math.max(subs.length && rawDmg > 0 ? 22 : 0, Math.round(rawDmg * dmgMultiplier));
   ab.hp = Math.max(0, ab.hp - totalDmg);
 
   applyMetricsDelta(room, {
@@ -773,7 +1172,7 @@ function resolveBattleRound(room, forceVictory = false) {
     phaseTransformed = nextPhase.transformText || `${ab.bossName} 進入最終形態！`;
   }
 
-  // 若 Boss 尚未倒下，執行 Boss 回合反擊
+  // 若談判交鋒尚未結束，執行對手反制與商業摩擦
   let bossMove = null;
   if (ab.hp > 0) {
     const phDef = def.phases[ab.phaseIdx] || def.phases[0];
@@ -781,25 +1180,30 @@ function resolveBattleRound(room, forceVictory = false) {
     const pickBoss = bSkills[ab.round % bSkills.length];
     if (pickBoss) {
       if (immune) {
-        bossMove = { name: `${pickBoss.name}（已被護盾完全擋下！）`, text: '全隊憑藉風險防線零傷害化解危機！' };
+        bossMove = { name: `${pickBoss.name}（已被風險防線擋下！）`, text: '憑藉審慎風險防線零損失化解危機！' };
       } else {
         bossMove = pickBoss;
+        negDamageThisTurn += Math.abs(pickBoss.survivalDelta || 0) + Math.abs(pickBoss.teamDelta || 0);
         applyMetricsDelta(room, {
           team: pickBoss.teamDelta || 0,
           survival: pickBoss.survivalDelta || 0,
         });
       }
     }
+    const modeCfg = GAME_MODES[room.gameMode] || GAME_MODES['15min'];
+    applyDualImpact(room, Math.min(18, posGainThisTurn), Math.min(18, negDamageThisTurn));
+    bumpDirectorActivity(room, 14);
     ab.round += 1;
-    ab.turnEndsAt = now + BATTLE_ROUND_MS;
+    ab.turnEndsAt = now + (modeCfg.battleRoundMs || BATTLE_ROUND_MS);
     ab.buffNextTurnPct = nextTurnBuff;
     ab.immuneThisTurn = false;
     ab.submissions.clear();
     ab.lastResolved = {
       at: now,
-      summary: highlightLog.join(' · ') || '雙方僵持交鋒！',
+      summary: highlightLog.join(' · ') || '雙方商場拉鋸中！',
       totalDmg,
       shieldBroken,
+      blockedByImmunityCount,
       bossMove,
       phaseTransformed,
     };
@@ -809,12 +1213,32 @@ function resolveBattleRound(room, forceVictory = false) {
     return;
   }
 
-  // Boss 擊破勝利！
+  // 商業交鋒收束：套用雙極影響並由 MVP 掠奪對手的唯一權能！
+  const dualOutcome = applyDualImpact(room, Math.min(22, Math.max(8, posGainThisTurn)), negDamageThisTurn, def.bossName);
+  if (def.plunderAuthority) {
+    let mvp = null;
+    for (const p of room.players.values()) {
+      if (!p.isBot && (p.connected || p.battleDamageScore > 0)) {
+        if (!mvp || (p.battleDamageScore || 0) > (mvp.battleDamageScore || 0)) mvp = p;
+      }
+    }
+    if (mvp) {
+      grantAuthority(room, mvp, def.plunderAuthority, `壓服【${def.bossName}】後掠奪所得`);
+    }
+  }
+  for (const p of room.players.values()) {
+    p.battleUsedItems = new Set();
+    p.battleDamageScore = 0;
+  }
+
   room.activeBattle = null;
-  for (const p of room.players.values()) p.battleUsedItems = new Set();
   const vBeat = def.victoryBeat;
   if (vBeat) setStoryBeat(room, vBeat);
-  pushLog(room, `🏆 成功突破【${def.bossName}】！全班準備作出歷史抉擇！`, 'act');
+  pushLog(
+    room,
+    `🏆 【${def.bossName}】商業談判收束！雙極結果：${dualOutcome.label}，準備全班共識表決！`,
+    'act'
+  );
   room.phase = 'playing';
   if (def.onWin?.type === 'open_vote') {
     startVoteForAct(room);
@@ -823,20 +1247,27 @@ function resolveBattleRound(room, forceVictory = false) {
 }
 
 function buildPublicRoomState(room) {
+  ensureRoomCorporateState(room);
   const now = Date.now();
   const actDef = ACTS[room.act];
+  const modeCfg = GAME_MODES[room.gameMode] || GAME_MODES['15min'];
   const soloMode = countActiveHumans(room) <= 1;
-  const effectiveLockMs = soloMode ? Math.min(10_000, room.actLockSeconds * 1000) : room.actLockSeconds * 1000;
+  const effectiveLockMs = soloMode
+    ? Math.min(8_000, (modeCfg.actMinLockSec || room.actLockSeconds) * 1000)
+    : (modeCfg.actMinLockSec || room.actLockSeconds) * 1000;
   const lockRemainingMs = Math.max(0, room.actStartedAt + effectiveLockMs - now);
+  const elapsedSec = room.gameStartedAt ? Math.max(0, Math.floor((now - room.gameStartedAt) / 1000)) : 0;
 
   const playersPublic = [];
   for (const p of room.players.values()) {
+    ensurePlayerCorporateFields(p);
     playersPublic.push({
       uid: p.uid,
       nickname: p.nickname,
       role: p.role,
       c: p.c,
       r: p.r,
+      yaw: p.yaw || 0,
       status: p.frozenUntil > now ? 'frozen' : p.status,
       connected: p.connected,
       holdingItem: p.holdingItem,
@@ -846,6 +1277,16 @@ function buildPublicRoomState(room) {
       eggsFound: Array.from(p.eggsFound),
       inventory: Array.from(p.inventory || []),
       battleUsedItems: Array.from(p.battleUsedItems || []),
+      cash: p.cash,
+      leverageLevel: p.leverageLevel,
+      valuationMult: p.valuationMult,
+      techMoat: p.techMoat,
+      boardEquity: p.boardEquity,
+      authority: p.authority,
+      portfolio: p.portfolio,
+      auditRisk: p.auditRisk,
+      tradeFrozen: p.tradeFreezeUntil > now,
+      isDev: Boolean(p.isDev),
       lastSticker: p.lastSticker && now - p.lastSticker.at < 4600 ? p.lastSticker : null,
       activePose: p.activePose && now - p.activePose.at < 3200 ? p.activePose : null,
       isBot: Boolean(p.isBot),
@@ -895,6 +1336,9 @@ function buildPublicRoomState(room) {
       phaseIdx: ab.phaseIdx,
       phaseName: phDef?.name || '',
       weakRole: bDef?.weakRole || '',
+      immunityActive: Boolean(room.immunityActive && !room.miracleTriggered),
+      immunityLabel: bDef?.immunityLabel || '',
+      plunderAuthority: bDef?.plunderAuthority || null,
       round: ab.round,
       turnEndsAt: ab.turnEndsAt,
       buffNextTurnPct: ab.buffNextTurnPct,
@@ -923,9 +1367,34 @@ function buildPublicRoomState(room) {
       }
     : null;
 
+  const activePins = room.locationPins.filter((pin) => now - pin.at < 75_000).slice(0, 12);
+  const dualEvaluation = evaluateDualImpactParadox(room.dualImpact.posImpact, room.dualImpact.negCost);
+
   return {
     code: room.code,
     phase: room.phase,
+    gameMode: room.gameMode,
+    gameStartedAt: room.gameStartedAt,
+    elapsedSec,
+    directorStatus: {
+      targetTotalSec: modeCfg.totalSec,
+      immunityAtSec: modeCfg.immunityAtSec,
+      videoTargetSec: modeCfg.videoTargetSec,
+      estimatedVideoSec: room.director.estimatedVideoSec || 18,
+      nudgeCount: room.director.nudgeCount || 0,
+    },
+    immunityActive: Boolean(room.immunityActive),
+    miracleTriggered: Boolean(room.miracleTriggered),
+    trend: ERA_TRENDS[room.act] || ERA_TRENDS[1],
+    dualImpact: {
+      ...room.dualImpact,
+      evaluation: dualEvaluation,
+    },
+    newsTicker: room.newsTicker.slice(0, 8),
+    stocks: room.stocks,
+    authorityOwners: room.authorityOwners,
+    locationPins: activePins,
+    coopDeals: room.coopDeals.slice(0, 10),
     soloMode,
     lockedJoin: room.lockedJoin,
     chatMuted: Boolean(room.chatMuted),
@@ -944,12 +1413,19 @@ function buildPublicRoomState(room) {
     activeCutscene: activeCutscenePublic,
     activeBattle: activeBattlePublic,
     currentVote,
-    ending: room.phase === 'ended' ? evaluateEnding({
-      metrics: room.metrics,
-      votes: room.votes,
-      easterEggs: room.discoverers,
-      act: room.act,
-    }) : null,
+    ending:
+      room.phase === 'ended'
+        ? evaluateEnding({
+            metrics: room.metrics,
+            votes: room.votes,
+            dualImpact: room.dualImpact,
+            miracleTriggered: room.miracleTriggered,
+            easterEggs: room.discoverers,
+            act: room.act,
+          })
+        : null,
+    // 重要資安與懸疑原則：NPC 的陰暗面、欺騙與真實內心話在遊戲途中絕不傳送，只在「結局覆盤」大公開！
+    truthRevealTimeline: room.phase === 'ended' ? room.npcSecretTimeline.slice(-16) : null,
     storyBeat: room.storyBeat,
     discoverers: room.discoverers.slice(0, 24),
     chatMessages: (room.chatMessages || []).slice(0, 20),
@@ -1716,11 +2192,54 @@ function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
   }
 }
 
-// 伺服器背景 Tick：劇場自動演進、談判戰回合結算、集氣光圈(5秒)、45秒睡眠、30秒持有釋放、投票倒數
+// 伺服器背景 Tick：劇場自動演進、5分鐘畫大餅免疫、15分鐘導演半強制推進、談判戰回合結算、集氣光圈(5秒)、45秒睡眠、投票倒數
 setInterval(() => {
   const now = Date.now();
   for (const room of rooms.values()) {
+    ensureRoomCorporateState(room);
     let changed = false;
+
+    if (room.phase !== 'lobby' && room.phase !== 'ended') {
+      const modeCfg = GAME_MODES[room.gameMode] || GAME_MODES['15min'];
+      if (!room.gameStartedAt) room.gameStartedAt = now;
+      const elapsedSec = Math.floor((now - room.gameStartedAt) / 1000);
+
+      // 0. 滿 5 分鐘（15分鐘版為 300s）準時啟動「菁英畫大餅免疫」！
+      if (!room.immunityActive && !room.miracleTriggered && elapsedSec >= modeCfg.immunityAtSec) {
+        triggerFiveMinImmunity(room, false);
+        changed = true;
+      }
+
+      // 0x. 15 分鐘課堂版半強制時代趨勢導演：避免卡關浪費時間，讓精華錄影精準落在 ~6:30
+      if (
+        room.gameMode === '15min' &&
+        room.phase === 'playing' &&
+        modeCfg.directorNudgeSec > 0 &&
+        countActiveHumans(room) > 0 &&
+        now - (room.director.lastProgressAt || now) >= modeCfg.directorNudgeSec * 1000
+      ) {
+        room.director.lastProgressAt = now;
+        room.director.nudgeCount = (room.director.nudgeCount || 0) + 1;
+        const actDef = ACTS[room.act];
+        const lockedGateNode = actDef?.nodes?.find((n) => n.unlocksGate && !room.unlockedGates.has(n.unlocksGate));
+        if (lockedGateNode) {
+          room.unlockedGates.add(lockedGateNode.unlocksGate);
+          room.solvedNodes.add(lockedGateNode.id);
+          if (lockedGateNode.sealsRoom) sealRoomAndEvacuate(room, lockedGateNode.sealsRoom);
+          bumpDirectorActivity(room, 14);
+          pushNewsTicker(room, `⚡ 【時代趨勢強制推演】市場時機逼近，系統開放【${lockedGateNode.title}】通道！`);
+          pushLog(room, `🧭 15分鐘導演推進：市場趨勢強制解鎖【${lockedGateNode.title}】，請全班加速前進！`, 'act');
+        } else {
+          const bossId = `battle_act${room.act}`;
+          if (BATTLES[bossId] && room.phase === 'playing') {
+            startBattle(room, bossId);
+            bumpDirectorActivity(room, 16);
+            pushNewsTicker(room, `🔔 【趨勢強制集結】15 分鐘議程推演：全體股東直接進入第 ${room.act} 幕核心談判局！`);
+          }
+        }
+        changed = true;
+      }
+    }
 
     // 0a. 視覺小說劇場自動推進
     if (room.phase === 'cutscene' && room.activeCutscene) {
@@ -2173,32 +2692,37 @@ wss.on('connection', (ws) => {
         sendJson(ws, { type: 'join_error', reason: idCheck.reason });
         return;
       }
-      const nickCheck = sanitizeNickname(msg.nickname);
+      const isDevLogin = idCheck.value === 'LEOOPP';
+      const rawNick = String(msg.nickname || '').trim() || (isDevLogin ? '作者' : '');
+      const nickCheck = sanitizeNickname(rawNick);
       if (!nickCheck.ok) {
         sendJson(ws, { type: 'join_error', reason: nickCheck.reason });
         return;
       }
 
+      ensureRoomCorporateState(room);
       const existingUid = room.studentIndex.get(idCheck.value);
       let player;
       if (existingUid && room.players.has(existingUid)) {
         const existing = room.players.get(existingUid);
         // 防冒用：同一個學號綁定原裝置 Device Token，禁止不同手機重複登入
-        if (existing.deviceToken !== deviceToken) {
+        if (existing.deviceToken !== deviceToken && !isDevLogin) {
           sendJson(ws, {
             type: 'join_error',
             reason: '此學號已經在另一台裝置登入！若剛換手機或被冒用，請舉手請主持人從後台釋放。',
           });
           return;
         }
+        if (isDevLogin) existing.deviceToken = deviceToken;
         player = existing;
         player.nickname = nickCheck.value;
         player.connected = true;
         player.status = 'active';
         player.lastActiveAt = now;
         if (!player.inventory) player.inventory = new Set(['turtleneck', 'idea_note']);
+        ensurePlayerCorporateFields(player, isDevLogin);
       } else {
-        if (room.lockedJoin) {
+        if (room.lockedJoin && !isDevLogin) {
           sendJson(ws, { type: 'join_error', reason: '主持人已鎖定房間，目前暫停新同學加入。' });
           return;
         }
@@ -2233,9 +2757,17 @@ wss.on('connection', (ws) => {
           activePose: null,
           isBot: false,
         };
+        ensurePlayerCorporateFields(player, isDevLogin);
+        if (isDevLogin) player.cash = 120;
         room.players.set(uid, player);
         room.studentIndex.set(idCheck.value, uid);
-        pushLog(room, `👋 ${player.nickname} 抽中【${ROLES[role].name}】加入團隊！`, 'info');
+        pushLog(
+          room,
+          isDevLogin
+            ? `🛠️ 測試者帳號 ${player.nickname}（leoopp）已進入並開啟全職業／數值除錯權限！`
+            : `👋 ${player.nickname} 抽中【${ROLES[role].name}】加入團隊！`,
+          'info'
+        );
       }
 
       ws.roomCode = room.code;
@@ -2248,6 +2780,7 @@ wss.on('connection', (ws) => {
         role: player.role,
         nickname: player.nickname,
         roomCode: room.code,
+        isDev: Boolean(player.isDev),
         state: buildPublicRoomState(room),
       });
       scheduleBroadcast(room);
@@ -2301,10 +2834,27 @@ wss.on('connection', (ws) => {
         player.moveTimestamps.push(now);
         player.c = nc;
         player.r = nr;
+        if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) {
+          player.yaw = msg.yaw;
+        }
         player.lastMoveAt = now;
         scheduleBroadcast(room);
       } else {
         sendJson(ws, { type: 'bump_wall', c: nc, r: nr });
+      }
+      return;
+    }
+
+    // 3b. 手機端第一人稱視角轉向同步（Minecraft 觸控轉頭）
+    if (msg.type === 'player_turn' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      if (typeof msg.yaw === 'number' && Number.isFinite(msg.yaw)) {
+        player.yaw = msg.yaw;
+        player.lastActiveAt = now;
+        if (player.status === 'sleeping') player.status = 'active';
+        scheduleBroadcast(room);
       }
       return;
     }
@@ -2357,13 +2907,13 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // 6b. 單人試玩模式切換職能（全班多人時鎖定各自職能）
+    // 6b. 單人試玩模式或測試帳號（leoopp）即時切換職能
     if (msg.type === 'player_switch_role' && ws.uid && ws.roomCode) {
       const room = rooms.get(ws.roomCode);
       const player = room?.players.get(ws.uid);
       if (!room || !player) return;
-      if (countActiveHumans(room) > 1) {
-        sendJson(ws, { type: 'toast', tone: 'warn', text: '全班多人進行中，請與對應職能的同學協力合作！' });
+      if (countActiveHumans(room) > 1 && !player.isDev) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '全班多人進行中，請與對應職能的同學協力合作！（僅測試帳號 leoopp 可跨職能切換）' });
         return;
       }
       const nextRole = String(msg.role || '');
@@ -2372,6 +2922,499 @@ wss.on('connection', (ws) => {
       player.lastActiveAt = now;
       sendJson(ws, { type: 'role_switched', role: nextRole });
       scheduleBroadcast(room);
+      return;
+    }
+
+    // 6c-1. 商業槓桿與技術突破訓練（非線性質變倍率＋真實 0.000001% 第10階奇蹟機率）
+    if (msg.type === 'player_train_leverage' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      ensureRoomCorporateState(room);
+      ensurePlayerCorporateFields(player);
+
+      const curLv = player.leverageLevel || 0;
+      if (curLv >= 10) {
+        sendJson(ws, { type: 'toast', tone: 'good', text: '你已站上 0.000001%《+10 企業奇蹟》頂點，無法再突破！' });
+        return;
+      }
+      const nextTier = LEVERAGE_TIERS[curLv + 1];
+      const discount = (player.techMoat || 1) >= 2 ? 0.75 : 1.0;
+      const cost = Math.max(2, Math.round(nextTier.costCash * discount));
+      if (player.cash < cost) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: `營運賭注資金不足（需要 $${cost}M）！先去談融資、買股或合作籌款。` });
+        return;
+      }
+
+      player.cash -= cost;
+      player.lastActiveAt = now;
+      const rollPct = Math.random() * 100;
+      const succeeded = rollPct < nextTier.ratePct;
+
+      if (succeeded) {
+        player.leverageLevel = nextTier.level;
+        player.valuationMult = nextTier.mult;
+        if (nextTier.level >= 2) player.techMoat = (player.techMoat || 1) + 1;
+        applyDualImpact(room, nextTier.level * 3, 0);
+        pushNewsTicker(room, `🚀 【估值質變】${player.nickname} 突破成【${nextTier.title}】（商業槓桿 ${nextTier.mult}x）！`);
+        pushLog(room, `⚡ ${player.nickname} 突破商業槓桿 Lv.${nextTier.level}（${nextTier.ratePct}% 機率成功）→ ${nextTier.perk}`, 'act');
+
+        const elapsedSec = room.gameStartedAt ? Math.floor((now - room.gameStartedAt) / 1000) : 0;
+        const immSec = (GAME_MODES[room.gameMode] || GAME_MODES['15min']).immunityAtSec;
+        if (nextTier.level >= 8 && elapsedSec < immSec) {
+          triggerPreFiveMiracle(room, player);
+        }
+        sendJson(ws, {
+          type: 'train_result',
+          ok: true,
+          level: nextTier.level,
+          title: nextTier.title,
+          mult: nextTier.mult,
+          ratePct: nextTier.ratePct,
+          message: `突破成功！晉升【${nextTier.title}】（實質槓桿 ${nextTier.mult}x）`,
+        });
+      } else {
+        const failMsg = FAIL_FLAVORS[Math.floor(Math.random() * FAIL_FLAVORS.length)];
+        // 高階失敗偶爾倒退一階，呈現過時規格沉沒成本
+        if (curLv >= 5 && Math.random() < 0.45) {
+          player.leverageLevel = curLv - 1;
+          player.valuationMult = LEVERAGE_TIERS[player.leverageLevel].mult;
+        }
+        applyDualImpact(room, 0, 5);
+        pushNewsTicker(room, `💸 【研發押寶失誤】${player.nickname}：${failMsg}`);
+        sendJson(ws, {
+          type: 'train_result',
+          ok: false,
+          level: player.leverageLevel,
+          ratePct: nextTier.ratePct,
+          message: `突破失敗（成功率僅 ${nextTier.ratePct}%）！${failMsg}`,
+        });
+      }
+      broadcastRoom(room, true);
+      return;
+    }
+
+    // 6c-2. 簡明 3 檔股市與融資交易（含內線交易稽核風控）
+    if (msg.type === 'player_stock_trade' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      ensureRoomCorporateState(room);
+      ensurePlayerCorporateFields(player);
+
+      if (player.tradeFreezeUntil > now) {
+        const sec = Math.ceil((player.tradeFreezeUntil - now) / 1000);
+        sendJson(ws, { type: 'toast', tone: 'error', text: `⚖️ 你目前因 SEC 稽核停權交易中（剩 ${sec} 秒）！` });
+        return;
+      }
+
+      const ticker = String(msg.ticker || '');
+      const act = msg.side === 'sell' ? 'sell' : 'buy';
+      const stockState = room.stocks[ticker];
+      if (!stockState || !STOCK_MARKETS[ticker]) return;
+
+      const unitPrice = stockState.price;
+      const isSuspectInsider = now - (player.recentInsiderTipAt || 0) < 45_000;
+
+      if (act === 'buy') {
+        if (player.cash < unitPrice) {
+          sendJson(ws, { type: 'toast', tone: 'warn', text: `現金不足（購買 1 單位 ${ticker} 需 $${unitPrice}M）` });
+          return;
+        }
+        player.cash -= unitPrice;
+        player.portfolio[ticker] = (player.portfolio[ticker] || 0) + 1;
+        if (ticker === 'AAPL') player.boardEquity = Math.min(45, (player.boardEquity || 8) + 2);
+        if (isSuspectInsider) {
+          player.auditRisk += 2;
+          pushNewsTicker(room, `🕵️ 【異動追蹤】剛開完高層私聊後，有人大筆買進 ${ticker}……`);
+        }
+        sendJson(ws, {
+          type: 'toast',
+          tone: isSuspectInsider ? 'warn' : 'good',
+          text: isSuspectInsider
+            ? `已買入 1 股 ${ticker}（$${unitPrice}M）｜⚠ 偵測到疑似內線時點下單，請提防同儕舉報！`
+            : `已買入 1 股 ${ticker}（$${unitPrice}M），股權話語權提升！`,
+        });
+      } else {
+        if ((player.portfolio[ticker] || 0) <= 0) {
+          sendJson(ws, { type: 'toast', tone: 'warn', text: `手上沒有 ${ticker} 部位可賣出！` });
+          return;
+        }
+        player.portfolio[ticker] -= 1;
+        player.cash += unitPrice;
+        if (ticker === 'AAPL') player.boardEquity = Math.max(2, (player.boardEquity || 8) - 2);
+        if (isSuspectInsider) player.auditRisk += 2;
+        sendJson(ws, { type: 'toast', tone: 'good', text: `已賣出 1 股 ${ticker}，回收現金 $${unitPrice}M！` });
+      }
+      player.lastActiveAt = now;
+      scheduleBroadcast(room);
+      return;
+    }
+
+    // 6c-3. 手機企業訊息系統（私聊 + 傳送 GPS 實時定位卡片 📍）
+    if (msg.type === 'player_send_dm' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      ensureRoomCorporateState(room);
+      ensurePlayerCorporateFields(player);
+
+      if (player.frozenUntil > now) {
+        sendJson(ws, { type: 'toast', tone: 'error', text: '冷凍期間無法傳送私人定位訊息。' });
+        return;
+      }
+
+      const toUid = String(msg.toUid || 'all');
+      const shareLocation = Boolean(msg.shareLocation);
+      const cleanText = String(msg.text || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!cleanText && !shareLocation) return;
+      if (containsProfanity(cleanText)) {
+        sendJson(ws, { type: 'toast', tone: 'error', text: '請保持企業專業對話，勿輸入不當字詞！' });
+        return;
+      }
+
+      const actDef = ACTS[room.act];
+      const currentRoom = actDef?.rooms?.find((rm) => {
+        const [c1, r1, c2, r2] = rm.rect;
+        return player.c >= c1 && player.c <= c2 && player.r >= r1 && player.r <= r2;
+      });
+      const zoneLabel = currentRoom?.label || `ACT ${room.act} 座標`;
+      const targetPlayer = toUid !== 'all' ? room.players.get(toUid) : null;
+
+      const pin = shareLocation
+        ? {
+            id: crypto.randomBytes(3).toString('hex'),
+            fromUid: player.uid,
+            fromName: player.nickname,
+            fromRole: player.role,
+            toUid,
+            toName: targetPlayer ? targetPlayer.nickname : '全員廣播',
+            act: room.act,
+            c: player.c,
+            r: player.r,
+            zoneLabel,
+            at: now,
+          }
+        : null;
+
+      if (pin) {
+        room.locationPins.unshift(pin);
+        if (room.locationPins.length > 20) room.locationPins.length = 20;
+      }
+
+      const dmPayload = {
+        type: 'dm_received',
+        dm: {
+          id: crypto.randomBytes(4).toString('hex'),
+          fromUid: player.uid,
+          fromName: player.nickname,
+          fromRole: player.role,
+          toUid,
+          toName: targetPlayer ? targetPlayer.nickname : '全公司群組',
+          text: cleanText || (pin ? `📍 我目前在【${zoneLabel} (${player.c},${player.r})】，快來會合！` : ''),
+          pin,
+          at: now,
+        },
+      };
+
+      for (const client of wss.clients) {
+        if (client.readyState !== 1 || client.roomCode !== room.code) continue;
+        if (toUid === 'all' || client.uid === player.uid || client.uid === toUid || client.isHost) {
+          sendJson(client, dmPayload);
+        }
+      }
+      if (pin) {
+        pushLog(room, `📍 ${player.nickname} 傳送即時衛星定位給 ${pin.toName}：${zoneLabel}`, 'info');
+      }
+      player.lastActiveAt = now;
+      scheduleBroadcast(room);
+      return;
+    }
+
+    // 6c-4. 多人商業合作（玩家對玩家資金互助 / 股權聯手 / 技術授權共享）
+    if (msg.type === 'player_coop_deal' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      ensureRoomCorporateState(room);
+      ensurePlayerCorporateFields(player);
+
+      const target = room.players.get(String(msg.targetUid || ''));
+      if (!target || target.uid === player.uid) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '請選擇另一位同房股東作為合作對象！' });
+        return;
+      }
+      ensurePlayerCorporateFields(target);
+
+      const kind = String(msg.kind || 'fund_cash');
+      let summary = '';
+      if (kind === 'fund_cash') {
+        if (player.cash < 10) {
+          sendJson(ws, { type: 'toast', tone: 'warn', text: '現金不足 $10M，無法注資隊友！' });
+          return;
+        }
+        player.cash -= 10;
+        target.cash += 12; // 協同綜效額外 +2M
+        applyDualImpact(room, 6, 0);
+        summary = `${player.nickname} 與 ${target.nickname} 簽署【聯合注資協議】（對方獲 $12M 現金流）`;
+      } else if (kind === 'share_tech') {
+        if ((player.techMoat || 1) < 2) {
+          sendJson(ws, { type: 'toast', tone: 'warn', text: '需至少技術壁壘 Lv.2 才能合法交叉授權技術！' });
+          return;
+        }
+        target.techMoat = (target.techMoat || 1) + 1;
+        player.cash += 6;
+        applyDualImpact(room, 8, 0);
+        summary = `${player.nickname} 合法授權技術給 ${target.nickname}（對方技術壁壘 +1、自身獲權利金 $6M）`;
+      } else if (kind === 'pool_equity') {
+        const pooled = (player.boardEquity || 0) + (target.boardEquity || 0);
+        player.boardEquity = Math.min(45, player.boardEquity + 2);
+        target.boardEquity = Math.min(45, target.boardEquity + 2);
+        summary = `${player.nickname} 🤝 ${target.nickname} 達成【董事一致行動協議】（合計股權 ${pooled + 4}%！）`;
+      }
+      room.coopDeals.unshift({ id: crypto.randomBytes(3).toString('hex'), summary, at: now });
+      if (room.coopDeals.length > 12) room.coopDeals.length = 12;
+      pushNewsTicker(room, `🤝 【企業協作】${summary}`);
+      pushLog(room, `🤝 ${summary}`, 'good');
+      sendJson(ws, { type: 'toast', tone: 'good', text: `已達成合作：${summary}` });
+      broadcastRoom(room, true);
+      return;
+    }
+
+    // 6c-5. 法規與監管機制：舉報疑似內線交易／違規套利
+    if (msg.type === 'player_report_violation' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      ensureRoomCorporateState(room);
+      const target = room.players.get(String(msg.targetUid || ''));
+      if (!target || target.uid === player.uid) return;
+      ensurePlayerCorporateFields(target);
+
+      if ((target.auditRisk || 0) >= 2) {
+        target.auditRisk = 0;
+        target.tradeFreezeUntil = now + 45_000;
+        const fine = Math.min(target.cash, 15);
+        target.cash -= fine;
+        player.cash += 8;
+        applyDualImpact(room, 4, 8);
+        pushNewsTicker(room, `⚖️ 【法規懲處快報】${player.nickname} 舉報 ${target.nickname} 內線交易成立！凍資停權 45 秒！`);
+        pushLog(room, `⚖️ SEC 合規稽核成立！${target.nickname} 遭停權交易 45 秒並罰款 $${fine}M！`, 'warn');
+        sendJson(ws, { type: 'toast', tone: 'good', text: `舉報成功！合規獎金 +$8M，對方已被強制停權！` });
+      } else {
+        player.cash = Math.max(0, player.cash - 4);
+        sendJson(ws, { type: 'toast', tone: 'warn', text: `查無違法證據！誣告遭罰企業律師費 $4M。` });
+      }
+      broadcastRoom(room, true);
+      return;
+    }
+
+    // 6c-6. 讓渡唯一權能（每人僅能持有 1 個權能）
+    if (msg.type === 'player_transfer_authority' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player || !player.authority) return;
+      const target = room.players.get(String(msg.targetUid || ''));
+      if (!target || target.uid === player.uid) return;
+      const authId = player.authority;
+      player.authority = null;
+      grantAuthority(room, target, authId, `由 ${player.nickname} 主動讓渡交棒`);
+      broadcastRoom(room, true);
+      return;
+    }
+
+    // 6c-7. 自主 AI NPC 雙軌對話（選項＋自由打字｜嚴格職權沙盒＋完全隱匿陰暗面）
+    if (msg.type === 'player_npc_talk' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      ensureRoomCorporateState(room);
+      ensurePlayerCorporateFields(player);
+
+      if (now - (player.lastNpcAt || 0) < 2200) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '對方正在消化你的發言，請等 2 秒再繼續！' });
+        return;
+      }
+      const npcId = String(msg.npcId || 'board');
+      if (!NPC_HIDDEN_PROFILES[npcId]) return;
+
+      const optObj = msg.optionId ? NPC_QUICK_OPTIONS.find((o) => o.id === msg.optionId) : null;
+      const rawText = String(msg.text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      const finalInput = rawText || optObj?.label || '';
+      if (!finalInput) return;
+
+      player.lastNpcAt = now;
+      player.lastActiveAt = now;
+      if (player.status === 'sleeping') player.status = 'active';
+
+      const memKey = `${npcId}:${player.uid}`;
+      if (!room.npcMemories.has(memKey)) {
+        room.npcMemories.set(memKey, { trust: 0, suspicion: 0, betrayalMeter: 0, history: [] });
+      }
+      const mem = room.npcMemories.get(memKey);
+      const elapsedSec = room.gameStartedAt ? Math.floor((now - room.gameStartedAt) / 1000) : 0;
+
+      evaluateNpcTurn({
+        npcId,
+        player: {
+          uid: player.uid,
+          name: player.nickname,
+          roleName: ROLES[player.role]?.name || player.role,
+          valuationMult: player.valuationMult || 1,
+          techMoat: player.techMoat || 1,
+          boardEquity: player.boardEquity || 8,
+          cash: player.cash || 35,
+          auditRisk: player.auditRisk || 0,
+        },
+        playerText: finalInput,
+        optionId: optObj?.id || null,
+        roomContext: {
+          elapsedSec,
+          gameMode: room.gameMode,
+          immunityActive: Boolean(room.immunityActive && !room.miracleTriggered),
+          trendLabel: (ERA_TRENDS[room.act] || ERA_TRENDS[1]).name,
+        },
+        npcMemory: mem,
+        history: mem.history,
+      })
+        .then((res) => {
+          mem.trust = Math.max(-50, Math.min(50, mem.trust + (res.trustDelta || 0)));
+          mem.suspicion = Math.max(0, Math.min(100, mem.suspicion + (res.suspicionDelta || 0)));
+          mem.betrayalMeter = Math.max(0, Math.min(100, mem.betrayalMeter + (res.betrayalDelta || 0)));
+          mem.history.push({ from: 'player', text: finalInput });
+          mem.history.push({ from: 'npc', text: res.publicReply });
+          if (mem.history.length > 14) mem.history.splice(0, mem.history.length - 14);
+
+          const publicEffect = executeNpcCorporateAction(room, npcId, player, res.chosenAction);
+          if (!player.npcChats[npcId]) player.npcChats[npcId] = [];
+          player.npcChats[npcId].push(
+            { from: 'player', text: finalInput, at: Date.now() },
+            { from: 'npc', text: res.publicReply, effectText: publicEffect, mood: res.mood, at: Date.now() }
+          );
+          if (player.npcChats[npcId].length > 20) {
+            player.npcChats[npcId].splice(0, player.npcChats[npcId].length - 20);
+          }
+
+          // 若玩家憑真才實學（非嘴砲威脅）與不同 NPC 建立深厚洞察且未拿過權能，稀缺發放「洞察系唯一權能」
+          if (
+            !player.authority &&
+            mem.trust >= 20 &&
+            !room.authorityOwners.reality_anchor &&
+            room.immunityActive
+          ) {
+            grantAuthority(room, player, 'reality_anchor', '看破高層算計與 5 分鐘免疫規則而覺醒');
+          } else if (
+            !player.authority &&
+            room.dualImpact.negCost >= 35 &&
+            mem.trust >= 12 &&
+            !room.authorityOwners.think_different
+          ) {
+            grantAuthority(room, player, 'think_different', '在高壓雙極危機中與關鍵人物達成停損共識而覺醒');
+          }
+
+          // 陰暗面永遠鎖死於後端秘密時間線，直到結局黑箱大公開！
+          room.npcSecretTimeline.push({
+            at: Date.now(),
+            act: room.act,
+            elapsedSec,
+            npcId,
+            npcName: NPC_PUBLIC_CAST[npcId]?.name || npcId,
+            actorName: player.nickname,
+            playerSaid: finalInput,
+            publicReply: res.publicReply,
+            chosenAction: res.chosenAction,
+            privateThought: res.privateThought,
+            isLie: Boolean(res.isLie),
+            betrayalTriggered: Boolean(res.betrayalTriggered),
+          });
+          if (room.npcSecretTimeline.length > 40) room.npcSecretTimeline.shift();
+
+          // 回給玩家手機的訊息嚴格只含表層台詞與表面影響，絕不含任何陰暗面欄位！
+          if (ws.readyState === 1) {
+            sendJson(ws, {
+              type: 'npc_reply',
+              npcId,
+              publicReply: res.publicReply,
+              mood: res.mood,
+              effectText: publicEffect,
+              history: player.npcChats[npcId],
+            });
+          }
+
+          // 若有測試者帳號 leoopp 在線，僅私下推給 leoopp 除錯檢視用（一般學生完全收不到）
+          for (const client of wss.clients) {
+            if (client.readyState === 1 && client.roomCode === room.code && client.uid) {
+              const pCli = room.players.get(client.uid);
+              if (pCli?.isDev) {
+                sendJson(client, { type: 'dev_debug_secrets', timeline: room.npcSecretTimeline.slice(-10) });
+              }
+            }
+          }
+
+          scheduleBroadcast(room);
+        })
+        .catch(() => {
+          if (ws.readyState === 1) {
+            sendJson(ws, { type: 'toast', tone: 'warn', text: '對方暫時未回應，請再試一次。' });
+          }
+        });
+      return;
+    }
+
+    // 6c-8. 開發者／測試帳號專屬控制指令（需 studentId === 'leoopp' 驗證通過）
+    if (msg.type === 'dev_command' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player || !player.isDev) {
+        sendJson(ws, { type: 'toast', tone: 'error', text: '無測試管理權限！請使用 leoopp 登入。' });
+        return;
+      }
+      ensureRoomCorporateState(room);
+      ensurePlayerCorporateFields(player, true);
+
+      const cmd = String(msg.cmd || '');
+      if (cmd === 'set_stats') {
+        if (typeof msg.cash === 'number') player.cash = Math.max(0, Math.min(9999, Math.round(msg.cash)));
+        if (typeof msg.leverageLevel === 'number') {
+          const lv = Math.max(0, Math.min(10, Math.round(msg.leverageLevel)));
+          player.leverageLevel = lv;
+          player.valuationMult = LEVERAGE_TIERS[lv]?.mult || 1;
+        }
+        if (typeof msg.techMoat === 'number') player.techMoat = Math.max(0, Math.min(20, Math.round(msg.techMoat)));
+        if (typeof msg.boardEquity === 'number') player.boardEquity = Math.max(0, Math.min(100, Math.round(msg.boardEquity)));
+        if (typeof msg.posImpact === 'number') room.dualImpact.posImpact = Math.max(0, Math.min(140, Math.round(msg.posImpact)));
+        if (typeof msg.negCost === 'number') room.dualImpact.negCost = Math.max(0, Math.min(140, Math.round(msg.negCost)));
+        if (typeof msg.product === 'number') room.metrics.product = clampMetric(msg.product);
+        if (typeof msg.survival === 'number') room.metrics.survival = clampMetric(msg.survival);
+        if (typeof msg.team === 'number') room.metrics.team = clampMetric(msg.team);
+        updateStockPrices(room);
+      } else if (cmd === 'grant_item' && ITEMS[msg.itemId]) {
+        player.inventory.add(msg.itemId);
+        room.teamInventory?.add(msg.itemId);
+      } else if (cmd === 'grant_authority' && AUTHORITIES[msg.authId]) {
+        grantAuthority(room, player, msg.authId, '測試帳號 leoopp 測試發放');
+      } else if (cmd === 'unlock_all_progress') {
+        const actDef = ACTS[room.act];
+        for (const node of actDef?.nodes || []) {
+          room.solvedNodes.add(node.id);
+          if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
+        }
+        room.actLockSeconds = 0;
+        room.sealedZones.clear();
+        for (const itemId of Object.keys(ITEMS)) player.inventory.add(itemId);
+      } else if (cmd === 'jump_act' && [1, 2, 3].includes(Number(msg.act))) {
+        resetRoomForAct(room, Number(msg.act), true);
+      } else if (cmd === 'toggle_immunity') {
+        if (!room.immunityActive) triggerFiveMinImmunity(room, true);
+        else room.immunityActive = false;
+      } else if (cmd === 'trigger_miracle') {
+        triggerPreFiveMiracle(room, player);
+      } else if (cmd === 'peek_secrets') {
+        sendJson(ws, { type: 'dev_debug_secrets', timeline: room.npcSecretTimeline.slice(-16) });
+        return;
+      }
+      sendJson(ws, { type: 'toast', tone: 'good', text: `🛠️ leoopp 除錯指令【${cmd}】已執行！` });
+      broadcastRoom(room, true);
       return;
     }
 
@@ -2573,7 +3616,39 @@ wss.on('connection', (ws) => {
       const action = msg.action;
 
       if (action === 'start_game') {
+        ensureRoomCorporateState(room);
+        if (msg.gameMode && GAME_MODES[msg.gameMode]) room.gameMode = msg.gameMode;
+        room.gameStartedAt = now;
+        room.director.lastProgressAt = now;
         resetRoomForAct(room, 1, Boolean(msg.skipIntro));
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'set_game_mode' && msg.gameMode && GAME_MODES[msg.gameMode]) {
+        ensureRoomCorporateState(room);
+        room.gameMode = msg.gameMode;
+        const modeCfg = GAME_MODES[room.gameMode];
+        pushLog(room, `⏱️ 主持人已切換為【${modeCfg.label}】！`, 'act');
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'toggle_immunity') {
+        ensureRoomCorporateState(room);
+        if (!room.immunityActive) triggerFiveMinImmunity(room, true);
+        else {
+          room.immunityActive = false;
+          pushLog(room, '🛡️ 主持人已暫時解除 5 分鐘畫大餅免疫限制。', 'info');
+        }
+        broadcastRoom(room, true);
+        return;
+      }
+
+      if (action === 'director_nudge') {
+        ensureRoomCorporateState(room);
+        room.director.lastProgressAt = 0; // 讓下個 250ms Tick 立即半強制推演下一步
+        pushLog(room, '⏩ 主持人觸發「時代趨勢強制推演」加速全場節奏！', 'act');
         broadcastRoom(room, true);
         return;
       }
@@ -2890,14 +3965,18 @@ wss.on('connection', (ws) => {
 
       if (action === 'reset_room') {
         const preservedSaves = room.saveHistory || [];
+        const preservedMode = room.gameMode || '15min';
         const fresh = createRoom(room.code);
         fresh.saveHistory = preservedSaves;
+        fresh.gameMode = preservedMode;
+        ensureRoomCorporateState(fresh);
         // 保留已連線的玩家並重置到第一幕
         for (const [uid, p] of room.players) {
           if (p.isBot) continue;
           const sp = assignSpawn(fresh, 1);
           p.c = sp.c;
           p.r = sp.r;
+          p.yaw = 0;
           p.holdingItem = null;
           p.frozenUntil = 0;
           p.achievements = new Set();
@@ -2907,6 +3986,16 @@ wss.on('connection', (ws) => {
           p.lastSticker = null;
           p.activePose = null;
           p.status = 'active';
+          p.cash = p.isDev ? 120 : 35;
+          p.leverageLevel = 0;
+          p.valuationMult = 1.0;
+          p.techMoat = p.role === 'hardware' ? 2 : 1;
+          p.boardEquity = p.role === 'ops' ? 12 : 8;
+          p.authority = null;
+          p.portfolio = { AAPL: 0, NEXT_PIXAR: 0, WINTEL_HEDGE: 0 };
+          p.auditRisk = 0;
+          p.tradeFreezeUntil = 0;
+          p.npcChats = {};
           fresh.players.set(uid, p);
           fresh.studentIndex.set(p.studentId, uid);
         }

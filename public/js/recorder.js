@@ -467,4 +467,24 @@ export class StageRecorder {
       this.emitStatus();
     }
   }
+
+  setTargetDurationSec(sec) {
+    this.targetTotalMs = Math.max(120_000, Number(sec || 390) * 1000);
+    if (!this._origCaptureStoryBeat && typeof this.captureStoryBeat === 'function') {
+      this._origCaptureStoryBeat = this.captureStoryBeat.bind(this);
+      this.captureStoryBeat = (durationMs = 5500, reason = '') => {
+        const capMs = this.targetTotalMs || 390_000;
+        const captured = this.getCapturedMs ? this.getCapturedMs() : 0;
+        const reserveEndMs = 38_000;
+        const isFinale = String(reason).includes('結局') || String(reason).includes('終極');
+        let adjusted = durationMs;
+        if (!isFinale && captured >= capMs - reserveEndMs) {
+          adjusted = Math.min(2200, durationMs);
+        } else if (!isFinale && captured >= capMs * 0.72) {
+          adjusted = Math.round(durationMs * 0.65);
+        }
+        return this._origCaptureStoryBeat(adjusted, reason);
+      };
+    }
+  }
 }

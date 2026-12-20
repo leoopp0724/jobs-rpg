@@ -1035,4 +1035,120 @@ document.getElementById('inHostChat')?.addEventListener('keydown', (e) => {
   }
 });
 
+// ================= V4 雙版本導演、6:30 精華控時、商業天平與真相解密 =================
+function initV4HostDirector() {
+  const sidebar = document.querySelector('.admin-sidebar');
+  if (!sidebar || document.getElementById('v4DirectorCard')) return;
+
+  const card = document.createElement('section');
+  card.id = 'v4DirectorCard';
+  card.className = 'admin-card';
+  card.innerHTML = `
+    <h3 style="display:flex; justify-content:space-between; align-items:center;">
+      <span>🎬 雙版本與 6:30 導演</span>
+      <span id="v4ElapsedTag" class="mono" style="font-size:0.72rem; color:#438CC8;">00:00</span>
+    </h3>
+    <div style="display:flex; gap:6px; margin-bottom:8px;">
+      <button id="btnMode15Min" type="button" class="btn btn-sm btn-primary" style="flex:1; font-size:0.74rem;">⏱ 15分課堂版</button>
+      <button id="btnModeFull" type="button" class="btn btn-sm" style="flex:1; font-size:0.74rem;">🗺 完整探索版</button>
+    </div>
+    <div id="v4VideoQuotaBar" style="background:rgba(32,35,38,0.08); border-radius:8px; padding:6px 8px; margin-bottom:8px; font-size:0.72rem;">
+      <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+        <span>🎞 精華錄影配額</span>
+        <strong id="v4VideoText" class="mono">00:00 / 06:30</strong>
+      </div>
+      <div style="height:6px; background:rgba(0,0,0,0.12); border-radius:999px; overflow:hidden;">
+        <div id="v4VideoFill" style="height:100%; width:0%; background:#F47742; transition:width 0.3s;"></div>
+      </div>
+    </div>
+    <div id="v4MarketStatus" style="font-size:0.72rem; line-height:1.45; margin-bottom:8px; color:var(--ink-muted);">等待開局同步商業與股市指標…</div>
+    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+      <button id="btnDirectorNudge" type="button" class="btn btn-sm btn-sage" style="flex:1; font-size:0.72rem;">⏩ 趨勢推進</button>
+      <button id="btnToggleImmunity" type="button" class="btn btn-sm btn-danger" style="flex:1; font-size:0.72rem;">🛡️ 切換免疫</button>
+    </div>
+    <div id="v4TruthBox" class="hidden" style="margin-top:8px; padding:8px; border-radius:10px; background:#1B1E26; color:#F6F1E7; font-size:0.72rem;"></div>
+  `;
+
+  const firstChild = sidebar.firstElementChild;
+  if (firstChild) sidebar.insertBefore(card, firstChild);
+  else sidebar.appendChild(card);
+
+  document.getElementById('btnMode15Min')?.addEventListener('click', () => {
+    sendAdmin('set_game_mode', { gameMode: '15min' });
+    recorder?.setTargetDurationSec?.(390);
+  });
+  document.getElementById('btnModeFull')?.addEventListener('click', () => {
+    sendAdmin('set_game_mode', { gameMode: 'full' });
+    recorder?.setTargetDurationSec?.(900);
+  });
+  document.getElementById('btnDirectorNudge')?.addEventListener('click', () => sendAdmin('director_nudge'));
+  document.getElementById('btnToggleImmunity')?.addEventListener('click', () => sendAdmin('toggle_immunity'));
+}
+
+function syncV4HostDirector() {
+  initV4HostDirector();
+  if (!latestState) return;
+
+  const is15 = latestState.gameMode !== 'full';
+  const b15 = document.getElementById('btnMode15Min');
+  const bFull = document.getElementById('btnModeFull');
+  if (b15 && bFull) {
+    b15.className = is15 ? 'btn btn-sm btn-primary' : 'btn btn-sm';
+    bFull.className = !is15 ? 'btn btn-sm btn-primary' : 'btn btn-sm';
+  }
+  recorder?.setTargetDurationSec?.(is15 ? 390 : 900);
+
+  const elSec = latestState.elapsedSec || 0;
+  const tag = document.getElementById('v4ElapsedTag');
+  if (tag) {
+    tag.textContent = `${String(Math.floor(elSec / 60)).padStart(2, '0')}:${String(elSec % 60).padStart(2, '0')} / ${is15 ? '15:00' : '∞'}`;
+  }
+
+  const targetVSec = latestState.directorStatus?.videoTargetSec || 390;
+  const recMs = recorder?.getCapturedMs ? recorder.getCapturedMs() : (latestState.directorStatus?.estimatedVideoSec || 0) * 1000;
+  const recSec = Math.floor(recMs / 1000);
+  const vTxt = document.getElementById('v4VideoText');
+  const vFill = document.getElementById('v4VideoFill');
+  if (vTxt) {
+    vTxt.textContent = `${String(Math.floor(recSec / 60)).padStart(2, '0')}:${String(recSec % 60).padStart(2, '0')} / ${String(Math.floor(targetVSec / 60)).padStart(2, '0')}:${String(targetVSec % 60).padStart(2, '0')}`;
+  }
+  if (vFill) {
+    vFill.style.width = `${Math.min(100, Math.round((recSec / Math.max(1, targetVSec)) * 100))}%`;
+  }
+
+  const mkt = document.getElementById('v4MarketStatus');
+  if (mkt) {
+    const d = latestState.dualImpact || { posImpact: 0, negCost: 0 };
+    const imm = latestState.immunityActive && !latestState.miracleTriggered ? '🛡️ 大餅免疫中' : latestState.miracleTriggered ? '🌟 5分前奇蹟' : '🔥 紅利期';
+    const aapl = latestState.stocks?.AAPL?.price || 18;
+    const nxt = latestState.stocks?.NEXT_PIXAR?.price || 12;
+    const pinsCount = (latestState.locationPins || []).length;
+    mkt.innerHTML = `
+      <div>狀態：<strong>${imm}</strong> · 📍定位信標：<strong>${pinsCount}</strong></div>
+      <div>雙極天平：<strong style="color:#2E7D5B;">+${d.posImpact}</strong> ／ <strong style="color:#D95446;">-${d.negCost}</strong></div>
+      <div>股市報價：AAPL <strong>$${aapl}</strong> · NeXT <strong>$${nxt}</strong></div>
+    `;
+  }
+
+  const truthBox = document.getElementById('v4TruthBox');
+  if (truthBox) {
+    const secrets = latestState.truthRevealTimeline;
+    if (latestState.phase === 'ended' && Array.isArray(secrets) && secrets.length > 0) {
+      truthBox.classList.remove('hidden');
+      truthBox.innerHTML = `<div style="font-weight:800; color:#F4C84C; margin-bottom:4px;">🕵️ 黑箱解密（NPC 隱藏內心實錄）</div>` +
+        secrets.slice(-4).map((s) => `
+          <div style="border-top:1px solid rgba(255,255,255,0.12); padding-top:4px; margin-top:4px;">
+            <span style="color:#FF9F89;">${escapeHtml(s.npcName)} ${s.isLie ? '[說謊]' : ''}</span>：「${escapeHtml(String(s.privateThought || '').slice(0, 48))}」
+          </div>
+        `).join('');
+    } else {
+      truthBox.classList.add('hidden');
+    }
+  }
+}
+
+initV4HostDirector();
+setInterval(syncV4HostDirector, 650);
+
+
 
