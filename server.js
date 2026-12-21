@@ -144,6 +144,8 @@ function ensurePlayerCorporateFields(p, forceDev = false) {
   if (!p.npcChats || typeof p.npcChats !== 'object') p.npcChats = {};
   if (typeof p.lastNpcAt !== 'number') p.lastNpcAt = 0;
   if (typeof p.battleDamageScore !== 'number') p.battleDamageScore = 0;
+  if (typeof p.trainStreakBonus !== 'number') p.trainStreakBonus = 0;
+  if (typeof p.didCoop !== 'boolean') p.didCoop = false;
   return p;
 }
 
@@ -274,25 +276,29 @@ function triggerPreFiveMiracle(room, player) {
   room.miracleTriggered = true;
   room.immunityActive = false;
   bumpDirectorActivity(room, 22);
-  applyDualImpact(room, 48, -10, '5分鐘前世紀奇蹟');
+  applyDualImpact(room, 48, -10, '5分鐘前層數疊加奇蹟');
   applyMetricsDelta(room, { product: 22, survival: 20, team: 8 });
   setStoryBeat(room, {
-    badge: '0.000001% 傳奇突破｜5 分鐘前世紀奇蹟！',
+    badge: '隱藏傳奇突破｜5 分鐘前創業者奇蹟！',
     title: `${player.nickname} 達成《+8 矽谷神話槓桿》改寫時代規則！`,
-    detail: '在傳統勢力還來不及祭出「5 分鐘免疫條款」前，已憑非線性資本奇蹟鎖死全市場通路與晶片供給！',
+    detail: '在傳統勢力還來不及祭出「5 分鐘免疫條款」前，已靠層層疊加的壁壘與市場突破鎖死全通路供給！',
     actor: player.nickname,
     speakerId: 'jobs_keynote',
   });
-  pushNewsTicker(room, `🌟 【世紀頭條】${player.nickname} 達成 5 分鐘前極端奇蹟槓桿，市場估值失控飆漲！`);
-  pushLog(room, `🌟 奇蹟觸發！${player.nickname} 在 5 分鐘前突破正常人不可能達到的極限！`, 'act');
+  pushNewsTicker(room, `🌟 【世紀頭條】${player.nickname} 在 5 分鐘前突破高階商業槓桿，改寫蘋果市場基準線！`);
+  pushLog(room, `🌟 奇蹟觸發！${player.nickname} 在 5 分鐘前疊加突破高階商業奇蹟！`, 'act');
 }
 
 function grantAuthority(room, player, authId, sourceText) {
   ensureRoomCorporateState(room);
   const def = AUTHORITIES[authId];
   if (!def || !player) return false;
+  const activeOwners = Object.keys(room.authorityOwners).length;
+  // 隱藏彩蛋型權能：全場僅極少數（至多 3 名洞察者）可意外觸發，並非人人都有！
+  if (activeOwners >= 3 && !player.isDev && !room.authorityOwners[authId] && !player.authority) {
+    return false;
+  }
   if (player.authority && player.authority !== authId) {
-    // 每人至多持有 1 個權能；先自動卸下舊的或記錄交替
     if (room.authorityOwners[player.authority] === player.uid) {
       delete room.authorityOwners[player.authority];
     }
@@ -306,14 +312,14 @@ function grantAuthority(room, player, authId, sourceText) {
   room.authorityOwners[authId] = player.uid;
   bumpDirectorActivity(room, 14);
   setStoryBeat(room, {
-    badge: '稀缺唯一權能覺醒！',
-    title: `${player.nickname} 奪得【${def.name}】`,
-    detail: `${sourceText}（每人限持 1 個權能，可在手機談判／決策欄啟動！）`,
+    badge: '隱藏彩蛋覺醒｜極少數洞見者專屬權能！',
+    title: `${player.nickname} 意外觸發了隱藏權能【${def.name}】！`,
+    detail: `${sourceText}（全班僅極少數真正讀懂賽局的人能觸發此彩蛋！）`,
     actor: player.nickname,
     speakerId: '',
   });
-  pushNewsTicker(room, `⚡ 【權能移轉】${player.nickname} 掌握全場稀缺唯一權能【${def.name}】！`);
-  pushLog(room, `👑 ${player.nickname} 獲得唯一權能【${def.name}】（${sourceText}）`, 'act');
+  pushNewsTicker(room, `⚡ 【隱藏彩蛋】${player.nickname} 因看穿底層商業邏輯，覺醒全場稀缺權能【${def.name}】！`);
+  pushLog(room, `👑 彩蛋覺醒！${player.nickname} 獲得極少數人專屬權能【${def.name}】（${sourceText}）`, 'act');
   return true;
 }
 
@@ -1213,17 +1219,20 @@ function resolveBattleRound(room, forceVictory = false) {
     return;
   }
 
-  // 商業交鋒收束：套用雙極影響並由 MVP 掠奪對手的唯一權能！
+  // 商業交鋒收束：套用雙極影響；只有同時探索過史料彩蛋與維持合規／壁壘洞見的少數參與者才會覺醒對應隱藏權能！
   const dualOutcome = applyDualImpact(room, Math.min(22, Math.max(8, posGainThisTurn)), negDamageThisTurn, def.bossName);
-  if (def.plunderAuthority) {
-    let mvp = null;
+  if (def.plunderAuthority && !room.authorityOwners[def.plunderAuthority]) {
+    let qualifiedMaster = null;
     for (const p of room.players.values()) {
-      if (!p.isBot && (p.connected || p.battleDamageScore > 0)) {
-        if (!mvp || (p.battleDamageScore || 0) > (mvp.battleDamageScore || 0)) mvp = p;
+      const deepInsight = (p.eggsFound?.size || 0) >= 1 && (p.techMoat || 1) >= 3 && (p.auditRisk || 0) === 0;
+      if (!p.isBot && !p.authority && deepInsight && (p.connected || p.battleDamageScore > 0)) {
+        if (!qualifiedMaster || (p.battleDamageScore || 0) > (qualifiedMaster.battleDamageScore || 0)) {
+          qualifiedMaster = p;
+        }
       }
     }
-    if (mvp) {
-      grantAuthority(room, mvp, def.plunderAuthority, `壓服【${def.bossName}】後掠奪所得`);
+    if (qualifiedMaster) {
+      grantAuthority(room, qualifiedMaster, def.plunderAuthority, `洞見史料彩蛋並帶領突破【${def.bossName}】後隱藏覺醒`);
     }
   }
   for (const p of room.players.values()) {
@@ -1282,6 +1291,7 @@ function buildPublicRoomState(room) {
       valuationMult: p.valuationMult,
       techMoat: p.techMoat,
       boardEquity: p.boardEquity,
+      trainStreakBonus: p.trainStreakBonus || 0,
       authority: p.authority,
       portfolio: p.portfolio,
       auditRisk: p.auditRisk,
@@ -2925,7 +2935,7 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // 6c-1. 商業槓桿與技術突破訓練（非線性質變倍率＋真實 0.000001% 第10階奇蹟機率）
+    // 6c-1. 商業槓桿與技術突破訓練（依層數遞減 + 技術壁壘與試錯次數疊加拉高成功率）
     if (msg.type === 'player_train_leverage' && ws.uid && ws.roomCode) {
       const room = rooms.get(ws.roomCode);
       const player = room?.players.get(ws.uid);
@@ -2935,7 +2945,7 @@ wss.on('connection', (ws) => {
 
       const curLv = player.leverageLevel || 0;
       if (curLv >= 10) {
-        sendJson(ws, { type: 'toast', tone: 'good', text: '你已站上 0.000001%《+10 企業奇蹟》頂點，無法再突破！' });
+        sendJson(ws, { type: 'toast', tone: 'good', text: '你已站上《+10 蘋果生態典範》滿層頂點！' });
         return;
       }
       const nextTier = LEVERAGE_TIERS[curLv + 1];
@@ -2946,18 +2956,23 @@ wss.on('connection', (ws) => {
         return;
       }
 
+      const moatBonus = Math.min(16, (player.techMoat || 1) * 4);
+      const streakBonus = Math.min(30, player.trainStreakBonus || 0);
+      const effectiveRate = Math.min(98, Math.round((nextTier.ratePct + moatBonus + streakBonus) * 10) / 10);
+
       player.cash -= cost;
       player.lastActiveAt = now;
       const rollPct = Math.random() * 100;
-      const succeeded = rollPct < nextTier.ratePct;
+      const succeeded = rollPct < effectiveRate;
 
       if (succeeded) {
         player.leverageLevel = nextTier.level;
         player.valuationMult = nextTier.mult;
+        player.trainStreakBonus = 0;
         if (nextTier.level >= 2) player.techMoat = (player.techMoat || 1) + 1;
         applyDualImpact(room, nextTier.level * 3, 0);
         pushNewsTicker(room, `🚀 【估值質變】${player.nickname} 突破成【${nextTier.title}】（商業槓桿 ${nextTier.mult}x）！`);
-        pushLog(room, `⚡ ${player.nickname} 突破商業槓桿 Lv.${nextTier.level}（${nextTier.ratePct}% 機率成功）→ ${nextTier.perk}`, 'act');
+        pushLog(room, `⚡ ${player.nickname} 突破商業槓桿 Lv.${nextTier.level}（疊加後 ${effectiveRate}% 成功）→ ${nextTier.perk}`, 'act');
 
         const elapsedSec = room.gameStartedAt ? Math.floor((now - room.gameStartedAt) / 1000) : 0;
         const immSec = (GAME_MODES[room.gameMode] || GAME_MODES['15min']).immunityAtSec;
@@ -2970,24 +2985,25 @@ wss.on('connection', (ws) => {
           level: nextTier.level,
           title: nextTier.title,
           mult: nextTier.mult,
-          ratePct: nextTier.ratePct,
-          message: `突破成功！晉升【${nextTier.title}】（實質槓桿 ${nextTier.mult}x）`,
+          ratePct: effectiveRate,
+          message: `突破成功（疊加成功率 ${effectiveRate}%）！晉升【${nextTier.title}】（實質槓桿 ${nextTier.mult}x）`,
         });
       } else {
         const failMsg = FAIL_FLAVORS[Math.floor(Math.random() * FAIL_FLAVORS.length)];
-        // 高階失敗偶爾倒退一階，呈現過時規格沉沒成本
-        if (curLv >= 5 && Math.random() < 0.45) {
+        player.trainStreakBonus = Math.min(30, (player.trainStreakBonus || 0) + 6);
+        if (curLv >= 6 && Math.random() < 0.35) {
           player.leverageLevel = curLv - 1;
           player.valuationMult = LEVERAGE_TIERS[player.leverageLevel].mult;
         }
-        applyDualImpact(room, 0, 5);
-        pushNewsTicker(room, `💸 【研發押寶失誤】${player.nickname}：${failMsg}`);
+        applyDualImpact(room, 0, 4);
+        pushNewsTicker(room, `💸 【研發試錯學習】${player.nickname}：${failMsg}`);
         sendJson(ws, {
           type: 'train_result',
           ok: false,
           level: player.leverageLevel,
-          ratePct: nextTier.ratePct,
-          message: `突破失敗（成功率僅 ${nextTier.ratePct}%）！${failMsg}`,
+          ratePct: effectiveRate,
+          streakBonus: player.trainStreakBonus,
+          message: `突破失敗（本次 ${effectiveRate}%）！${failMsg}（已疊加試錯學習 +6% → 下回累積 +${player.trainStreakBonus}%）`,
         });
       }
       broadcastRoom(room, true);
@@ -3172,6 +3188,8 @@ wss.on('connection', (ws) => {
         target.boardEquity = Math.min(45, target.boardEquity + 2);
         summary = `${player.nickname} 🤝 ${target.nickname} 達成【董事一致行動協議】（合計股權 ${pooled + 4}%！）`;
       }
+      player.didCoop = true;
+      target.didCoop = true;
       room.coopDeals.unshift({ id: crypto.randomBytes(3).toString('hex'), summary, at: now });
       if (room.coopDeals.length > 12) room.coopDeals.length = 12;
       pushNewsTicker(room, `🤝 【企業協作】${summary}`);
@@ -3200,6 +3218,14 @@ wss.on('connection', (ws) => {
         applyDualImpact(room, 4, 8);
         pushNewsTicker(room, `⚖️ 【法規懲處快報】${player.nickname} 舉報 ${target.nickname} 內線交易成立！凍資停權 45 秒！`);
         pushLog(room, `⚖️ SEC 合規稽核成立！${target.nickname} 遭停權交易 45 秒並罰款 $${fine}M！`, 'warn');
+        if (
+          !player.authority &&
+          (player.auditRisk || 0) === 0 &&
+          (player.eggsFound?.size || 0) >= 1 &&
+          !room.authorityOwners.board_veto
+        ) {
+          grantAuthority(room, player, 'board_veto', '零違規紀錄下揭露內線弊案並解鎖企業彩蛋而覺醒');
+        }
         sendJson(ws, { type: 'toast', tone: 'good', text: `舉報成功！合規獎金 +$8M，對方已被強制停權！` });
       } else {
         player.cash = Math.max(0, player.cash - 4);
@@ -3295,21 +3321,37 @@ wss.on('connection', (ws) => {
             player.npcChats[npcId].splice(0, player.npcChats[npcId].length - 20);
           }
 
-          // 若玩家憑真才實學（非嘴砲威脅）與不同 NPC 建立深厚洞察且未拿過權能，稀缺發放「洞察系唯一權能」
+          // 若玩家以深層理解（解鎖彩蛋＋技術壁壘＋商業洞察）與 NPC 達成關鍵共識且未持有權能，才觸發稀缺隱藏彩蛋覺醒（全場限少數人）
+          const playerEggsCount = player.eggsFound ? player.eggsFound.size : 0;
           if (
             !player.authority &&
-            mem.trust >= 20 &&
-            !room.authorityOwners.reality_anchor &&
-            room.immunityActive
+            room.immunityActive &&
+            (player.techMoat || 1) >= 3 &&
+            playerEggsCount >= 1 &&
+            mem.trust >= 18 &&
+            !room.authorityOwners.reality_anchor
           ) {
-            grantAuthority(room, player, 'reality_anchor', '看破高層算計與 5 分鐘免疫規則而覺醒');
+            grantAuthority(room, player, 'reality_anchor', '看破高層算計與 5 分鐘免疫規則並築起技術壁壘而覺醒');
           } else if (
             !player.authority &&
-            room.dualImpact.negCost >= 35 &&
+            player.didCoop &&
+            (player.auditRisk || 0) === 0 &&
+            playerEggsCount >= 1 &&
+            room.dualImpact.negCost >= 28 &&
             mem.trust >= 12 &&
             !room.authorityOwners.think_different
           ) {
-            grantAuthority(room, player, 'think_different', '在高壓雙極危機中與關鍵人物達成停損共識而覺醒');
+            grantAuthority(room, player, 'think_different', '零違規跨部門合作並在雙極危機中達成停損共識而覺醒');
+          } else if (
+            !player.authority &&
+            npcId === 'gates' &&
+            (player.portfolio?.AAPL || 0) > 0 &&
+            (player.portfolio?.NEXT_PIXAR || 0) > 0 &&
+            (player.techMoat || 1) >= 3 &&
+            mem.trust >= 10 &&
+            !room.authorityOwners.single_track_license
+          ) {
+            grantAuthority(room, player, 'single_track_license', '跨足 AAPL 與 NeXT/Pixar 雙邊生態並與比爾蓋茨達成對等授權而覺醒');
           }
 
           // 陰暗面永遠鎖死於後端秘密時間線，直到結局黑箱大公開！

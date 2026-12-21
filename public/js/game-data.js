@@ -235,19 +235,19 @@ export const GAME_MODES = {
   },
 };
 
-// 質變級企業槓桿突破曲線（非無感 +1 武器，而是實際估值倍率＆商業特權；+10 為真實 0.000001%）
+// 質變級企業槓桿突破曲線（依層數遞減 + 技術壁壘＆試錯疊加；取消極端低機率，強調漸進冒險與質變體感）
 export const LEVERAGE_TIERS = [
   { level: 0, ratePct: 100, costCash: 0, mult: 1.0, title: '車庫新創起步', perk: '基準商業定價與談判條件，無特殊溢價' },
-  { level: 1, ratePct: 85, costCash: 6, mult: 1.6, title: '原型產品驗證', perk: '市場開始點頭：估值倍率 1.6x，技術驗證較易過關' },
-  { level: 2, ratePct: 62, costCash: 8, mult: 2.5, title: '供應鏈議價啟動', perk: '體感質變：採購成本減免 25%，解鎖跨部門快速提案' },
-  { level: 3, ratePct: 38, costCash: 10, mult: 4.0, title: '通路預付紅利', perk: '體感質變：經銷商搶先預付現金，正向商業影響大幅倍增' },
-  { level: 4, ratePct: 20, costCash: 14, mult: 6.5, title: '產業標準制定者', perk: '體感質變：單人影響董事會門檻大幅提高，NPC 更敬畏你' },
-  { level: 5, ratePct: 8, costCash: 18, mult: 10.5, title: '市場信念定價權', perk: '體感質變：談判自帶雙邊護城河，可抵銷部分負面代價' },
-  { level: 6, ratePct: 2.5, costCash: 22, mult: 18.0, title: '現實扭曲突破態', perk: '體感質變：高溢價號召力足以抗衡一般市場阻力' },
-  { level: 7, ratePct: 0.5, costCash: 26, mult: 32.0, title: '跨時代定義槓桿', perk: '體感質變：談判出招無視部分防禦盾並狂吸現金流' },
-  { level: 8, ratePct: 0.05, costCash: 32, mult: 60.0, title: '矽谷奇蹟臨界', perk: '極端罕見！5 分鐘前觸及將引爆《世紀創業者奇蹟事件》' },
-  { level: 9, ratePct: 0.002, costCash: 40, mult: 110.0, title: '傳奇教主資本力場', perk: '正常人不可能的領域：市值話語權壓倒全場' },
-  { level: 10, ratePct: 0.000001, costCash: 55, mult: 250.0, title: '《+10 企業奇蹟：蘋果宇宙》', perk: '0.000001% 天選奇蹟：全市場無條件買單，扭轉整個賽局規則！' },
+  { level: 1, ratePct: 90, costCash: 6, mult: 1.5, title: '原型產品驗證', perk: '市場開始點頭：估值倍率 1.5x，技術驗證更順暢' },
+  { level: 2, ratePct: 82, costCash: 8, mult: 2.0, title: '供應鏈議價啟動', perk: '體感質變：採購成本減免 25%，解鎖跨部門快速提案' },
+  { level: 3, ratePct: 72, costCash: 10, mult: 2.8, title: '通路預付紅利', perk: '體感質變：經銷商搶先預付現金，正向商業影響大幅倍增' },
+  { level: 4, ratePct: 62, costCash: 14, mult: 3.8, title: '產業標準制定者', perk: '體感質變：單人影響董事會門檻大幅提高，NPC 更敬畏你' },
+  { level: 5, ratePct: 52, costCash: 18, mult: 5.2, title: '市場信念定價權', perk: '體感質變：談判自帶雙邊護城河，可抵銷部分負面代價' },
+  { level: 6, ratePct: 42, costCash: 22, mult: 7.0, title: '現實扭曲突破態', perk: '體感質變：高溢價號召力足以抗衡一般市場阻力' },
+  { level: 7, ratePct: 32, costCash: 26, mult: 9.5, title: '跨時代定義槓桿', perk: '體感質變：談判出招無視部分防禦盾並狂吸現金流' },
+  { level: 8, ratePct: 24, costCash: 32, mult: 13.0, title: '矽谷奇蹟臨界', perk: '高階突破！若 5 分鐘前疊加達標將引爆《創業者奇蹟事件》' },
+  { level: 9, ratePct: 16, costCash: 38, mult: 18.0, title: '傳奇教主資本力場', perk: '領域級影響力：市值話語權壓倒全場對手' },
+  { level: 10, ratePct: 10, costCash: 46, mult: 25.0, title: '《+10 蘋果生態典範》', perk: '層數疊加巔峰：全市場生態自動買單，重寫企業規則！' },
 ];
 
 export const FAIL_FLAVORS = [
@@ -310,31 +310,31 @@ export const CORPORATE_LAWS = [
   { id: 'nda_compliance', title: '營業秘密與競業規範', desc: '正當授權共享可提升公司壁壘；惡意洩密給對手會引發法律停權警告與新聞快訊公審。' },
 ];
 
-// 稀缺「唯一權能」系統：非人人都有，每人至多持有 1 個！可透過看穿遊戲邏輯或壓服對手掠奪獲得
+// 隱藏彩蛋型「稀缺權能」：全場極少數（最多 2～3 位）真正看懂底層商業邏輯／史料秘密／反制NPC謊言的玩家才會意外覺醒，非人人都有！
 export const AUTHORITIES = {
   reality_anchor: {
     id: 'reality_anchor',
     name: '現實定錨權能',
-    unlockSource: '看穿謊言／突破 5 分鐘免疫限制者覺醒',
-    desc: '【唯一權能】強制讓本回合商業交鋒穿透對手的「大餅免疫防線」，並使全員正向影響額外提升！',
+    unlockSource: '隱藏彩蛋｜在 5 分鐘免疫後仍建立技術壁壘＋探索史料＋看穿高層言行者覺醒',
+    desc: '【隱藏稀缺權能】強制讓本回合商業交鋒穿透對手的「大餅免疫防線」，並提升全員正面影響！',
   },
   think_different: {
     id: 'think_different',
     name: 'Think Different 歸零權',
-    unlockSource: '在雙極危機中展現企業減法決斷時覺醒',
-    desc: '【唯一權能】歸零目前談判累積的極端負面代價陷阱，重洗雙方談判籌碼天平！',
+    unlockSource: '隱藏彩蛋｜兼顧史料理解、零違規紀律與合法團隊合作者覺醒',
+    desc: '【隱藏稀缺權能】大幅清零目前累積的負面摩擦反噬陷阱，重洗雙方談判天平！',
   },
   board_veto: {
     id: 'board_veto',
     name: '董事會一票否決權',
-    unlockSource: '壓服第一幕董事會談判後由 MVP 掠奪奪取',
-    desc: '【唯一權能】可強制否決一次稽核罰單、董事凍結令或強勢扭轉表決天平！',
+    unlockSource: '隱藏彩蛋｜成功抓出並舉報內線違規交易，或兼具史料洞見打破董事困局者覺醒',
+    desc: '【隱藏稀缺權能】強制反制董事高壓令或翻轉關鍵治理局勢！',
   },
   single_track_license: {
     id: 'single_track_license',
     name: '$0.99 單曲拆賣授權',
-    unlockSource: '壓服第二幕微軟談判後由 MVP 掠奪奪取',
-    desc: '【唯一權能】發動平台生態紅利，大幅增加現金流並重創對手封鎖線！',
+    unlockSource: '隱藏彩蛋｜同時佈局雙邊市場持股＋技術壁壘＋說服關鍵對話者覺醒',
+    desc: '【隱藏稀缺權能】發動平台生態紅利，大幅增加現金流並突破封閉標準封鎖！',
   },
 };
 
@@ -1775,13 +1775,13 @@ export function evaluateEnding(state) {
   if (miracleTriggered) {
     return {
       id: 'ending_miracle',
-      badge: '萬分之一・5 分鐘前世紀創業者奇蹟線',
-      title: '《0.000001% 傳奇宇宙：改寫產業基準線》',
-      subtitle: '在前五分鐘內突破正常人不可能達到的極限槓桿，直接跳脫傳統競爭免疫週期！',
+      badge: '隱藏傳奇・5 分鐘前層數疊加奇蹟線',
+      title: '《超前世代奇蹟：改寫產業基準線》',
+      subtitle: '在 5 分鐘免疫機制啟動前便靠技術壁壘與連續突破衝破 +8 門檻，跳脫傳統競爭週期！',
       toneColor: '#F4C84C',
       summary:
-        '極少數極端天才創業者才做得到的非線性躍遷：當別人還在擔心董事會與標準競爭時，你們已建立起無法忽視的通路與技術定價權，令市場徹底改以你們為圓心轉動！',
-      takeaway: '極端機率奇蹟在商場幾乎不可複製；多數企業仍須靠制度與雙極風險控管前行。',
+        '極少數創業者才做得到的非線性連續躍遷：當傳統董事還在盤算規則時，你們已靠層層累積的技術與市場信任鎖死通路與供給，令世界提前進入蘋果生態紀元！',
+      takeaway: '高槓桿疊加需要實質壁壘與資金支撐；沒有基礎的盲目豪賭只會加速失血。',
     };
   }
 

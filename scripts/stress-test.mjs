@@ -545,9 +545,11 @@ async function run() {
   await postBattleVoteP;
   console.log('✅ 手機舞台動作、主持人改職、談判 BOSS 對戰與背包戰術道具實戰驗證通過');
 
-  // 14. 驗證 V4 企業模擬與測試權限：leoopp 登入、0.000001% 曲線、雙極悖論、GPS 定位、AI NPC 不洩漏陰暗面、雙版本切換與結局黑箱解密
+  // 14. 驗證 V4 企業模擬與測試權限：leoopp 登入、層數疊加機率曲線、雙極悖論、GPS 定位、AI NPC 不洩漏陰暗面、雙版本切換與結局黑箱解密
   const { LEVERAGE_TIERS: GD_TIERS, evaluateDualImpactParadox: GD_DUAL } = await import('../public/js/game-data.js');
-  assert.equal(GD_TIERS[10].ratePct, 0.000001);
+  assert.equal(GD_TIERS[1].ratePct, 90);
+  assert.equal(GD_TIERS[10].ratePct, 10);
+  assert.ok(GD_TIERS[1].ratePct > GD_TIERS[5].ratePct && GD_TIERS[5].ratePct > GD_TIERS[10].ratePct);
   assert.equal(GD_DUAL(100, 18).skipNegative, true);
   assert.equal(GD_DUAL(15, 95).skipPositive, true);
 
@@ -643,7 +645,7 @@ async function run() {
   }, 200);
   const endedState = await act3EndedP;
   assert.ok(endedState.state.truthRevealTimeline.length >= 1, 'Truth Reveal unlocks cleanly at game end!');
-  console.log('✅ V4 全部擴充機制（leoopp測試帳號／0.000001%曲線／第一人稱轉向／GPS定位卡／NPC雙腦不外洩／黑箱大公開）驗證通過');
+  console.log('✅ V4 全部擴充機制（leoopp測試帳號／層數疊加機率曲線／第一人稱轉向／GPS定位卡／NPC雙腦不外洩／隱藏彩蛋權能／黑箱大公開）驗證通過');
 
   pDev.close();
   pA.close();

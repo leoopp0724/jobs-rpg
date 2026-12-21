@@ -1,4 +1,4 @@
-// V4 手機端整合模組：Minecraft 操控首人稱切換、NPC AI 雙軌心理戰、企業私訊+📍傳定位、槓桿突破(0.000001%)、簡明股市與法規合作、leoopp 開發者面板
+// V4 手機端整合模組：Minecraft 操控首人稱切換、NPC AI 雙軌心理戰、企業私訊+📍傳定位、層數疊加槓桿突破、簡明股市與法規合作、leoopp 開發者面板
 import {
   ROLES,
   ITEMS,
@@ -96,7 +96,7 @@ export function initMobileV4(ctxHooks) {
       <div class="v4-tabs" id="v4TabsBar">
         <button type="button" class="v4-tab-btn is-active" data-v4tab="npc">🗣️ NPC博弈</button>
         <button type="button" class="v4-tab-btn" data-v4tab="msg">📍 訊息定位</button>
-        <button type="button" class="v4-tab-btn" data-v4tab="market">📈 突破/股/合作</button>
+        <button type="button" class="v4-tab-btn" data-v4tab="market">📈 突破股市</button>
         <button type="button" class="v4-tab-btn hidden" id="v4TabBtnDev" data-v4tab="dev">🛠️ leoopp</button>
       </div>
       <div id="v4PanelNpc" class="v4-panel"></div>
@@ -238,7 +238,7 @@ export function initMobileV4(ctxHooks) {
       </div>
       <div class="v4-hud-row" style="margin-top:4px;">
         ${immBadge}
-        <span class="v4-pill">${auth ? `👑 ${escapeHtml(auth.name)}` : '權能：未取得 (上限1)'}</span>
+        ${auth ? `<span class="v4-pill gold">👑 隱藏覺醒：${escapeHtml(auth.name)}</span>` : ''}
         ${me.tradeFrozen ? '<span class="v4-pill red">⚖️ SEC停權中</span>' : ''}
       </div>
       <div style="font-size:0.68rem; color:var(--ink-muted); margin-top:3px;">當前階級效應：${escapeHtml(tier?.perk || '')}</div>
@@ -443,6 +443,11 @@ export function initMobileV4(ctxHooks) {
 
     const myAuth = me.authority ? AUTHORITIES[me.authority] : null;
     const lawsTxt = CORPORATE_LAWS.map((l) => `<li><strong>${escapeHtml(l.title)}</strong>：${escapeHtml(l.desc)}</li>`).join('');
+    const moatBonus = Math.min(16, (me.techMoat || 1) * 4);
+    const streakBonus = Math.min(30, me.trainStreakBonus || 0);
+    const effectiveRate = nextTier
+      ? Math.min(98, Math.round((nextTier.ratePct + moatBonus + streakBonus) * 10) / 10)
+      : 100;
 
     el.innerHTML = `
       <div class="v4-subbox">
@@ -453,11 +458,13 @@ export function initMobileV4(ctxHooks) {
         ${
           nextTier
             ? `<div style="font-size:0.72rem; margin:4px 0;">
-                 下一階：<strong>${escapeHtml(nextTier.title)} (${nextTier.mult}x)</strong>｜成功率 <strong style="color:#D95446;">${nextTier.ratePct}%</strong>｜費用 $${cost}M
+                 下一階：<strong>${escapeHtml(nextTier.title)} (${nextTier.mult}x)</strong>｜實算機率 <strong style="color:#D95446;">${effectiveRate}%</strong>｜費用 $${cost}M
                </div>
-               <div style="font-size:0.67rem; color:var(--ink-muted); margin-bottom:5px;">真實機率曲線：+1 (85%) → +5 (8%) → +8 (0.05%) → +10 奇蹟 (<strong style="color:#D95446;">0.000001%</strong>)</div>
-               <button id="btnTrainLeverage" type="button" class="btn btn-sm btn-primary" style="width:100%;">🎲 押注突破（失敗恐因學錯方向損失現金）</button>`
-            : `<div style="font-size:0.74rem; color:#2E7D5B; font-weight:800;">👑 已達 0.000001%《+10 企業奇蹟》極限！</div>`
+               <div style="font-size:0.67rem; color:var(--ink-muted); margin-bottom:5px;">
+                 基礎 ${nextTier.ratePct}% + 技術壁壘 +${moatBonus}% + 試錯累進 +${streakBonus}%（Lv.1 90% → Lv.5 52% → Lv.10 10% 依層數疊加）
+               </div>
+               <button id="btnTrainLeverage" type="button" class="btn btn-sm btn-primary" style="width:100%;">🎲 押注突破（失敗將累進 +6% 下次成功率）</button>`
+            : `<div style="font-size:0.74rem; color:#2E7D5B; font-weight:800;">👑 已達滿層《+10 企業奇蹟》極限（25.0x 估值倍率）！</div>`
         }
         ${lastTrainBanner ? `<div style="font-size:0.72rem; margin-top:5px; font-weight:700;">${escapeHtml(lastTrainBanner)}</div>` : ''}
       </div>
