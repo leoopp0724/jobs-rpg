@@ -193,18 +193,30 @@ export const SAT_MAPS = {
   3: '/assets/sat/sat_act3.jpg',
 };
 
-// 手機第一人稱眼平實景圖（嚴格 1.6m 水平視角，無俯視錯位）
+// 手機第一人稱多角度眼平實景圖（嚴格 1.6m 水平視角，每個歷史房間依朝向切換不同視角插畫）
 export const FP_SCENES = {
   garage: '/assets/fp/fp_garage.jpg',
+  garage_bench: '/assets/fp/fp_garage_bench.jpg',
   cupertino: '/assets/fp/fp_cupertino.jpg',
+  cupertino_corridor: '/assets/fp/fp_cupertino_corridor.jpg',
   mac_lab: '/assets/fp/fp_mac_lab.jpg',
+  mac_whiteboard: '/assets/fp/fp_mac_whiteboard.jpg',
   lisa_lab: '/assets/fp/fp_lisa_lab.jpg',
+  lisa_desk: '/assets/fp/fp_lisa_desk.jpg',
   boardroom: '/assets/fp/fp_boardroom.jpg',
+  boardroom_side: '/assets/fp/fp_boardroom_side.jpg',
   pixar: '/assets/fp/fp_pixar.jpg',
+  pixar_screen: '/assets/fp/fp_pixar_screen.jpg',
   next: '/assets/fp/fp_next.jpg',
+  next_server: '/assets/fp/fp_next_server.jpg',
   negotiation: '/assets/fp/fp_negotiation.jpg',
+  cube_gallery: '/assets/fp/fp_cube_gallery.jpg',
+  ipod_plaza: '/assets/fp/fp_ipod_plaza.jpg',
+  itunes_studio: '/assets/fp/fp_itunes_studio.jpg',
+  apple_store: '/assets/fp/fp_apple_store.jpg',
   applepark: '/assets/fp/fp_applepark.jpg',
   keynote: '/assets/fp/fp_keynote.jpg',
+  keynote_backstage: '/assets/fp/fp_keynote_backstage.jpg',
 };
 
 // 雙版本節奏參數：15 分鐘簡報版（預設 6:30 精華錄影）vs 完整深度版
@@ -235,19 +247,19 @@ export const GAME_MODES = {
   },
 };
 
-// 質變級企業槓桿突破曲線（依層數遞減 + 技術壁壘＆試錯疊加；取消極端低機率，強調漸進冒險與質變體感）
+// 質變級企業槓桿突破曲線（串接蘋果商業里程碑與談判戰火力：依層數遞減 + 技術壁壘＆試錯疊加）
 export const LEVERAGE_TIERS = [
-  { level: 0, ratePct: 100, costCash: 0, mult: 1.0, title: '車庫新創起步', perk: '基準商業定價與談判條件，無特殊溢價' },
-  { level: 1, ratePct: 90, costCash: 6, mult: 1.5, title: '原型產品驗證', perk: '市場開始點頭：估值倍率 1.5x，技術驗證更順暢' },
-  { level: 2, ratePct: 82, costCash: 8, mult: 2.0, title: '供應鏈議價啟動', perk: '體感質變：採購成本減免 25%，解鎖跨部門快速提案' },
-  { level: 3, ratePct: 72, costCash: 10, mult: 2.8, title: '通路預付紅利', perk: '體感質變：經銷商搶先預付現金，正向商業影響大幅倍增' },
-  { level: 4, ratePct: 62, costCash: 14, mult: 3.8, title: '產業標準制定者', perk: '體感質變：單人影響董事會門檻大幅提高，NPC 更敬畏你' },
-  { level: 5, ratePct: 52, costCash: 18, mult: 5.2, title: '市場信念定價權', perk: '體感質變：談判自帶雙邊護城河，可抵銷部分負面代價' },
-  { level: 6, ratePct: 42, costCash: 22, mult: 7.0, title: '現實扭曲突破態', perk: '體感質變：高溢價號召力足以抗衡一般市場阻力' },
-  { level: 7, ratePct: 32, costCash: 26, mult: 9.5, title: '跨時代定義槓桿', perk: '體感質變：談判出招無視部分防禦盾並狂吸現金流' },
-  { level: 8, ratePct: 24, costCash: 32, mult: 13.0, title: '矽谷奇蹟臨界', perk: '高階突破！若 5 分鐘前疊加達標將引爆《創業者奇蹟事件》' },
-  { level: 9, ratePct: 16, costCash: 38, mult: 18.0, title: '傳奇教主資本力場', perk: '領域級影響力：市值話語權壓倒全場對手' },
-  { level: 10, ratePct: 10, costCash: 46, mult: 25.0, title: '《+10 蘋果生態典範》', perk: '層數疊加巔峰：全市場生態自動買單，重寫企業規則！' },
+  { level: 0, ratePct: 100, costCash: 0, mult: 1.0, title: '車庫草創起步', perk: '基準戰力（1.0x）：在談判與主線中按基本數值發揮' },
+  { level: 1, ratePct: 90, costCash: 6, mult: 1.5, title: 'Apple I 實機驗證', perk: '談判說服傷害大幅強化（1.5x）＋帶動主線產品指標成長' },
+  { level: 2, ratePct: 82, costCash: 8, mult: 2.0, title: 'Byte Shop 通路預付', perk: '成本減免 25%，估值倍率 2.0x，技術壁壘同步＋1' },
+  { level: 3, ratePct: 72, costCash: 10, mult: 2.8, title: 'Apple II 標準化量產', perk: '可抵禦 5 分鐘免疫封鎖，直接對董事會造成 2.8x 說服重擊' },
+  { level: 4, ratePct: 62, costCash: 14, mult: 3.8, title: '產業標準話語權', perk: '突破 3.8x：NPC 更重視你的籌碼，開局談判護城河成形' },
+  { level: 5, ratePct: 52, costCash: 18, mult: 5.2, title: 'Macintosh 信念溢價', perk: '市場信仰定價權 5.2x，談判戰自動抵銷部分負面反噬' },
+  { level: 6, ratePct: 42, costCash: 22, mult: 7.0, title: '現實扭曲突破態', perk: '高階槓桿 7.0x：強勢壓制微軟與董事會質疑' },
+  { level: 7, ratePct: 32, costCash: 26, mult: 9.5, title: 'NeXT/iPod 跨時代定義', perk: '9.5x 談判火力橫掃敵方防線，大量抬升全班商品口碑' },
+  { level: 8, ratePct: 24, costCash: 32, mult: 13.0, title: '矽谷奇蹟臨界（13x）', perk: '若在 5 分鐘免疫前達成，將直接引爆隱藏《創業者奇蹟事件》' },
+  { level: 9, ratePct: 16, costCash: 38, mult: 18.0, title: '雙邊平台資本力場', perk: '18.0x 領域級影響力，重挫對手談判防線' },
+  { level: 10, ratePct: 10, costCash: 46, mult: 25.0, title: '《+10 蘋果生態典範》', perk: '25.0x 層數疊加巔峰：定義時代市場基準，全班獲巨大正向紅利' },
 ];
 
 export const FAIL_FLAVORS = [
@@ -282,24 +294,27 @@ export const ERA_TRENDS = {
   },
 };
 
-// 極簡 3 檔商業投資標的（防呆不繁雜，快速推演資本變化）
+// 串聯時代劇情的 3 檔商業投資標的（隨第 1～3 幕里程碑事件實時連動價格！）
 export const STOCK_MARKETS = {
   AAPL: {
     id: 'AAPL',
     name: 'Apple 本業核心股',
-    hint: '隨全班主線產品表現與正向影響漲跌，合規穩健',
+    unlockAct: 1,
+    hint: '【第1幕起可買】隨 Apple II、微軟和解與 iPod/iPhone 主線進展飆升，買進同步提升董事會股權話語權',
     basePrice: 18,
   },
   NEXT_PIXAR: {
     id: 'NEXT_PIXAR',
-    name: 'NeXT / Pixar 創投成長股',
-    hint: '高波動科技孵化股：技術壁壘突破或負極淬鍊時飆升',
+    name: 'NeXT / Pixar 創投股',
+    unlockAct: 2,
+    hint: '【第2幕流亡期解鎖】1986 年創立 NeXT 與投資 Pixar 後掛牌，隨技術壁壘與轉軟回歸併購案大漲',
     basePrice: 12,
   },
   WINTEL_HEDGE: {
     id: 'WINTEL_HEDGE',
     name: '開放陣營避險券',
-    hint: '當我方負面代價過高或陷入董事僵局時反向上漲的避險部位',
+    unlockAct: 1,
+    hint: '【全幕可買】當 Apple 面臨虧損召回或內部衝突時反向上漲的避險部位，用來對沖低谷風險',
     basePrice: 15,
   },
 };
@@ -338,49 +353,143 @@ export const AUTHORITIES = {
   },
 };
 
-// 公開可見 NPC 基本檔案（注意：陰暗面與背刺觸發完全只存在伺服器 server/npc-ai.js，前端絕不外洩！）
+// 公開可見 NPC 基本檔案（標示與第 1～3 幕劇情的關聯重點；陰暗面鎖死於伺服器後端，絕不外洩！）
 export const NPC_PUBLIC_CAST = {
   woz: {
     id: 'woz',
     name: 'Steve Wozniak',
     roleTitle: '共同創辦人・首席硬體架構師',
+    actFocus: [1, 2, 3],
     portraitUrl: '/assets/characters/char_woz.png',
     chibiUrl: '/assets/characters/chibi_woz.png',
-    publicBio: '重視技術實測與工程純粹度；似乎只跟真誠懂細節的人分享秘辛。',
+    publicBio: '重視技術實測與工程純粹度；能協助提升技術壁壘或開啟硬體實驗閘門。',
   },
   board: {
     id: 'board',
     name: 'John Sculley（執行長／董事）',
     roleTitle: '品牌執行長與董事會代表',
+    actFocus: [1, 2, 3],
     portraitUrl: '/assets/characters/char_board.png',
     chibiUrl: '/assets/characters/chibi_board.png',
-    publicBio: '優雅重制度的行銷戰將，掌管預算核批與董事會票源。',
+    publicBio: '優雅重制度的行銷戰將，掌管行銷款項與董事會表決席次（小心背地凍結預算）。',
   },
   rock: {
     id: 'rock',
     name: 'Arthur Rock（創投董事）',
     roleTitle: '矽谷早期投資人・合規執法者',
+    actFocus: [1, 2, 3],
     portraitUrl: '/assets/characters/char_board.png',
     chibiUrl: '/assets/characters/chibi_ops.png',
-    publicBio: '冷靜精算投資報酬與法規風險，隨時盯緊資金動向。',
+    publicBio: '冷靜精算投資報酬與內線法規風險，資金不足或想查違規線索時找他談。',
   },
   gates: {
     id: 'gates',
     name: 'Bill Gates',
-    roleTitle: 'Microsoft 執行長・商業宿敵',
+    roleTitle: 'Microsoft 執行長・宿敵與 1997 關鍵方',
+    actFocus: [2, 3],
     portraitUrl: '/assets/characters/char_gates.png',
     chibiUrl: '/assets/characters/chibi_gates.png',
-    publicBio: '握有企業桌面標準與授權條件的談判高手。',
+    publicBio: '第 2 幕世紀談判關鍵對手：握有 1.5 億美元投資與軟體授權籌碼。',
   },
   ive: {
     id: 'ive',
     name: 'Jony Ive',
-    roleTitle: '首席工業設計總監',
+    roleTitle: '首席工業設計總監・第 3 幕設計靈魂',
+    actFocus: [2, 3],
     portraitUrl: '/assets/characters/char_ive.png',
     chibiUrl: '/assets/characters/chibi_design.png',
-    publicBio: '對造型工藝與細節近乎執著，能決定是否開放核心美學實驗庫。',
+    publicBio: '第 3 幕重點人物：掌握工藝打磨與停損哲學，但也可能走火入魔過度完美。',
   },
 };
+
+export const NPC_ACT_PROMPTS = {
+  1: {
+    woz: [
+      { id: 'topic_garage', text: '這 50 台 Apple I 零件與技術壁壘怎麼解？' },
+      { id: 'topic_lisa_mac', text: '做完 Apple II 後，該選 Mac 還是 Lisa？' },
+      { id: 'probe_loyalty', text: '私下問：Sculley 跟董事會是不是在盯我們？' },
+    ],
+    board: [
+      { id: 'sync_metrics', text: '拿營運數據與市場計畫跟你談部門資源' },
+      { id: 'topic_1985', text: 'Lisa 賣 $9,995 虧損，1985 預算跟職權怎麼妥協？' },
+      { id: 'probe_loyalty', text: '你是不是私下想凍結研發、把我們趕出董事會？' },
+    ],
+    rock: [
+      { id: 'sync_metrics', text: '用早期訂單毛利與合規紀錄申請天使資金' },
+      { id: 'topic_mechanics', text: '股票買賣、槓桿倍率跟 SEC 稽核要怎麼控管？' },
+      { id: 'secret_alliance', text: '我們合作守住紀律，能多撥一筆現金流嗎？' },
+    ],
+    gates: [
+      { id: 'topic_compete', text: '微軟怎麼看 Apple II 與 Macintosh 的競爭？' },
+      { id: 'sync_metrics', text: '談軟體授權規模與標準化方向' },
+      { id: 'topic_mechanics', text: '我們這局各種數值要怎麼配比較穩？' },
+    ],
+    ive: [
+      { id: 'topic_design', text: '從 Apple III 到 Lisa，工藝與售價該怎麼取捨？' },
+      { id: 'sync_metrics', text: '聊極簡美學與直覺體驗的設計細節' },
+      { id: 'topic_role', text: '現在地圖跟各職能探索到底要怎麼串起來？' },
+    ],
+  },
+  2: {
+    woz: [
+      { id: 'topic_next', text: '離開蘋果後，NeXT 黑盒子跟 Pixar 真的能翻身嗎？' },
+      { id: 'sync_metrics', text: '討論技術壁壘實測，能先幫我打開下個實驗閘門嗎？' },
+      { id: 'probe_loyalty', text: '回到 1997 蘋果，董事會裡到底誰還能信任？' },
+    ],
+    board: [
+      { id: 'topic_next', text: 'FY1997 虧超過十億，董事會為何肯買 NeXT 迎回賈伯斯？' },
+      { id: 'sync_metrics', text: '用 2×2 產品線減法財報爭取重整支持' },
+      { id: 'secret_alliance', text: '交換董事會關鍵票數，換你支援我們破局' },
+    ],
+    rock: [
+      { id: 'topic_next', text: '怎麼看 Pixar 上市與 NEXT_PIXAR 創投股價值？' },
+      { id: 'sync_metrics', text: '公司現金快見底了，請評估過橋融資與停損線' },
+      { id: 'topic_msft', text: '1997 我們該接受對手 1.5 億美元還是硬撐到底？' },
+    ],
+    gates: [
+      { id: 'topic_msft', text: '微軟 1.5 億美元配 IE 預設瀏覽器，這合約藏了什麼？' },
+      { id: 'sync_metrics', text: '用市佔規模談 5 年 Mac 版 Office 雙贏授權' },
+      { id: 'secret_alliance', text: '如果我們先交換讓步條件，你能給什麼資金支援？' },
+    ],
+    ive: [
+      { id: 'topic_design', text: '2×2 大減法後，工藝設計要靠什麼重新喚醒品牌靈魂？' },
+      { id: 'sync_metrics', text: '談極簡材質與直覺手感，準備開放設計工藝庫' },
+      { id: 'probe_loyalty', text: '高層現在有人在私下反對我們嗎？' },
+    ],
+  },
+  3: {
+    woz: [
+      { id: 'topic_iphone', text: '從 iPod 千首歌到 2007 iPhone，技術壁壘夠撐住嗎？' },
+      { id: 'topic_jobs', text: '回歸後的賈伯斯又極致又高壓，你怎麼評價他？' },
+      { id: 'sync_metrics', text: '檢核最終發表會硬體實測，協助我們突破極限' },
+    ],
+    board: [
+      { id: 'topic_jobs', text: '產品大賣但團隊耐受度快爆表、還有選擇權爭議怎麼看？' },
+      { id: 'sync_metrics', text: '攤開 App Store 平台營收與現金流談最終共識' },
+      { id: 'probe_loyalty', text: '到最後一幕了，你還想在背後投票壓制這條路線嗎？' },
+    ],
+    rock: [
+      { id: 'topic_mechanics', text: '最終結算的「正負雙極悖論」與破產翻車線怎麼判？' },
+      { id: 'sync_metrics', text: '檢視目前合規紀律與營收槓桿，確保穩健落地' },
+      { id: 'topic_iphone', text: 'G4 Cube 快速停損與 Apple Store 哪個更關鍵？' },
+    ],
+    gates: [
+      { id: 'topic_iphone', text: '面對 iTunes $0.99 與 App Store 閉環生態，微軟怎麼看？' },
+      { id: 'sync_metrics', text: '討論跨平台雙邊持股與最終生態共存條件' },
+      { id: 'topic_jobs', text: '經過二十年交手，你對賈伯斯最後的評價是什麼？' },
+    ],
+    ive: [
+      { id: 'topic_iphone', text: 'G4 Cube 美得進博物館卻一年內停產，當時為何忍痛割愛？' },
+      { id: 'sync_metrics', text: '精雕最後工藝質感，但怎麼防止過度完美反噬成本？' },
+      { id: 'secret_alliance', text: '請開放核心工藝參數，我們一起扛下 2007 最終舞台！' },
+    ],
+  },
+};
+
+export function getNpcQuickPrompts(npcId, act = 1) {
+  const a = [1, 2, 3].includes(Number(act)) ? Number(act) : 1;
+  return NPC_ACT_PROMPTS[a]?.[npcId] || NPC_ACT_PROMPTS[1]?.woz || [];
+}
 
 export const NPC_QUICK_OPTIONS = [
   { id: 'sync_metrics', label: '拿數據與互惠條件務實討論' },
@@ -865,11 +974,46 @@ export const ACTS = {
       { c: 6, r: 8 }, { c: 4, r: 4 }, { c: 3, r: 4 },
     ],
     rooms: [
-      { id: 'garage', label: '1976 Los Altos 車庫', rect: [1, 2, 7, 13], tone: '#F4EDE0', fpScene: FP_SCENES.garage },
-      { id: 'hq', label: '1980 Apple 總部大廳', rect: [10, 2, 16, 13], tone: '#ECE8DF', fpScene: FP_SCENES.cupertino },
-      { id: 'mac_wing', label: '分支A｜Mac 海盜旗密室', rect: [19, 2, 24, 6], tone: '#E5ECF4', fpScene: FP_SCENES.mac_lab },
-      { id: 'lisa_wing', label: '分支B｜Lisa 豪華研發室', rect: [19, 9, 24, 13], tone: '#F5E7DF', fpScene: FP_SCENES.lisa_lab },
-      { id: 'boardroom', label: '1985 蘋果董事會法庭', rect: [27, 2, 30, 13], tone: '#EFE8DC', fpScene: FP_SCENES.boardroom },
+      {
+        id: 'garage',
+        label: '1976 Los Altos 車庫',
+        rect: [1, 2, 7, 13],
+        tone: '#F4EDE0',
+        fpScene: FP_SCENES.garage,
+        fpViews: { east: FP_SCENES.garage, south: FP_SCENES.garage_bench, west: FP_SCENES.garage_bench, north: FP_SCENES.garage },
+      },
+      {
+        id: 'hq',
+        label: '1980 Apple 總部大廳',
+        rect: [10, 2, 16, 13],
+        tone: '#ECE8DF',
+        fpScene: FP_SCENES.cupertino,
+        fpViews: { east: FP_SCENES.cupertino, south: FP_SCENES.cupertino_corridor, west: FP_SCENES.cupertino_corridor, north: FP_SCENES.applepark },
+      },
+      {
+        id: 'mac_wing',
+        label: '分支A｜Mac 海盜旗密室',
+        rect: [19, 2, 24, 6],
+        tone: '#E5ECF4',
+        fpScene: FP_SCENES.mac_lab,
+        fpViews: { east: FP_SCENES.mac_lab, south: FP_SCENES.mac_whiteboard, west: FP_SCENES.mac_whiteboard, north: FP_SCENES.mac_lab },
+      },
+      {
+        id: 'lisa_wing',
+        label: '分支B｜Lisa 豪華研發室',
+        rect: [19, 9, 24, 13],
+        tone: '#F5E7DF',
+        fpScene: FP_SCENES.lisa_lab,
+        fpViews: { east: FP_SCENES.lisa_lab, south: FP_SCENES.lisa_desk, west: FP_SCENES.lisa_desk, north: FP_SCENES.lisa_lab },
+      },
+      {
+        id: 'boardroom',
+        label: '1985 蘋果董事會法庭',
+        rect: [27, 2, 30, 13],
+        tone: '#EFE8DC',
+        fpScene: FP_SCENES.boardroom,
+        fpViews: { east: FP_SCENES.boardroom, south: FP_SCENES.boardroom_side, west: FP_SCENES.boardroom_side, north: FP_SCENES.cupertino_corridor },
+      },
     ],
     walkableDef: buildWalkableSet(
       [
@@ -1174,10 +1318,38 @@ export const ACTS = {
       { c: 3, r: 10 }, { c: 5, r: 10 }, { c: 6, r: 7 },
     ],
     rooms: [
-      { id: 'pixar_studio', label: '1986 Pixar 動畫創意棚', rect: [1, 2, 7, 13], tone: '#F3ECE2', fpScene: FP_SCENES.pixar },
-      { id: 'next_lab', label: '1988–93 NeXT 黑盒子實驗室', rect: [10, 2, 16, 13], tone: '#E8ECF2', fpScene: FP_SCENES.next },
-      { id: 'crisis_1997', label: '1997 Apple 2×2 重整作戰室', rect: [19, 2, 24, 13], tone: '#F6EAE2', fpScene: FP_SCENES.cupertino },
-      { id: 'negotiation_hall', label: '1997.08.06 世紀談判圓桌', rect: [27, 2, 30, 13], tone: '#EDEAE3', fpScene: FP_SCENES.negotiation },
+      {
+        id: 'pixar_studio',
+        label: '1986 Pixar 動畫創意棚',
+        rect: [1, 2, 7, 13],
+        tone: '#F3ECE2',
+        fpScene: FP_SCENES.pixar,
+        fpViews: { east: FP_SCENES.pixar, south: FP_SCENES.pixar_screen, west: FP_SCENES.pixar_screen, north: FP_SCENES.pixar },
+      },
+      {
+        id: 'next_lab',
+        label: '1988–93 NeXT 黑盒子實驗室',
+        rect: [10, 2, 16, 13],
+        tone: '#E8ECF2',
+        fpScene: FP_SCENES.next,
+        fpViews: { east: FP_SCENES.next, south: FP_SCENES.next_server, west: FP_SCENES.next_server, north: FP_SCENES.next },
+      },
+      {
+        id: 'crisis_1997',
+        label: '1997 Apple 2×2 重整作戰室',
+        rect: [19, 2, 24, 13],
+        tone: '#F6EAE2',
+        fpScene: FP_SCENES.cupertino_corridor,
+        fpViews: { east: FP_SCENES.cupertino_corridor, south: FP_SCENES.boardroom_side, west: FP_SCENES.cupertino, north: FP_SCENES.applepark },
+      },
+      {
+        id: 'negotiation_hall',
+        label: '1997.08.06 世紀談判圓桌',
+        rect: [27, 2, 30, 13],
+        tone: '#EDEAE3',
+        fpScene: FP_SCENES.negotiation,
+        fpViews: { east: FP_SCENES.negotiation, south: FP_SCENES.boardroom_side, west: FP_SCENES.boardroom, north: FP_SCENES.negotiation },
+      },
     ],
     walkableDef: buildWalkableSet(
       [
@@ -1410,11 +1582,46 @@ export const ACTS = {
       { c: 3, r: 10 }, { c: 5, r: 10 },
     ],
     rooms: [
-      { id: 'cube_hall', label: '1998–2001 G4 Cube 停損展廳', rect: [1, 2, 7, 13], tone: '#F2ECE3', fpScene: FP_SCENES.lisa_lab },
-      { id: 'ipod_hub', label: '2001–06 iPod 價值翻譯廣場', rect: [10, 2, 16, 13], tone: '#EFE9DE', fpScene: FP_SCENES.applepark },
-      { id: 'music_wing', label: '分支A｜iTunes Store 內容生態館', rect: [19, 2, 24, 6], tone: '#E8EFF6', fpScene: FP_SCENES.mac_lab },
-      { id: 'retail_wing', label: '分支B｜Apple Store 玻璃直營店', rect: [19, 9, 24, 13], tone: '#F5EDE4', fpScene: FP_SCENES.applepark },
-      { id: 'paradox_stage', label: '2007 Macworld 舞台與審判廳', rect: [27, 2, 30, 13], tone: '#ECE6DA', fpScene: FP_SCENES.keynote },
+      {
+        id: 'cube_hall',
+        label: '1998–2001 G4 Cube 停損展廳',
+        rect: [1, 2, 7, 13],
+        tone: '#F2ECE3',
+        fpScene: FP_SCENES.cube_gallery,
+        fpViews: { east: FP_SCENES.cube_gallery, south: FP_SCENES.lisa_desk, west: FP_SCENES.cube_gallery, north: FP_SCENES.applepark },
+      },
+      {
+        id: 'ipod_hub',
+        label: '2001–06 iPod 價值翻譯廣場',
+        rect: [10, 2, 16, 13],
+        tone: '#EFE9DE',
+        fpScene: FP_SCENES.ipod_plaza,
+        fpViews: { east: FP_SCENES.ipod_plaza, south: FP_SCENES.applepark, west: FP_SCENES.cupertino_corridor, north: FP_SCENES.ipod_plaza },
+      },
+      {
+        id: 'music_wing',
+        label: '分支A｜iTunes Store 內容生態館',
+        rect: [19, 2, 24, 6],
+        tone: '#E8EFF6',
+        fpScene: FP_SCENES.itunes_studio,
+        fpViews: { east: FP_SCENES.itunes_studio, south: FP_SCENES.ipod_plaza, west: FP_SCENES.itunes_studio, north: FP_SCENES.mac_whiteboard },
+      },
+      {
+        id: 'retail_wing',
+        label: '分支B｜Apple Store 玻璃直營店',
+        rect: [19, 9, 24, 13],
+        tone: '#F5EDE4',
+        fpScene: FP_SCENES.apple_store,
+        fpViews: { east: FP_SCENES.apple_store, south: FP_SCENES.cube_gallery, west: FP_SCENES.apple_store, north: FP_SCENES.applepark },
+      },
+      {
+        id: 'paradox_stage',
+        label: '2007 Macworld 舞台與審判廳',
+        rect: [27, 2, 30, 13],
+        tone: '#ECE6DA',
+        fpScene: FP_SCENES.keynote,
+        fpViews: { east: FP_SCENES.keynote, south: FP_SCENES.keynote_backstage, west: FP_SCENES.keynote_backstage, north: FP_SCENES.applepark },
+      },
     ],
     walkableDef: buildWalkableSet(
       [

@@ -103,376 +103,393 @@ function extractJsonObject(raw) {
   }
 }
 
-function pickVariant(list, seed) {
-  if (!Array.isArray(list) || !list.length) return null;
-  const idx = Math.abs(Number(seed) || 0) % list.length;
-  return list[idx];
+function pickFreshReply(candidates, seed, usedSet) {
+  if (!Array.isArray(candidates) || !candidates.length) return null;
+  const fresh = usedSet
+    ? candidates.filter((item) => !usedSet.has(typeof item === 'string' ? item : item.pub))
+    : candidates;
+  const pool = fresh.length ? fresh : candidates;
+  const idx = Math.abs(Number(seed) || 0) % pool.length;
+  return pool[idx];
 }
 
 function hashTextSeed(text = '', extra = 0) {
   let h = Number(extra) || 0;
   for (let i = 0; i < text.length; i++) {
-    h = (h * 31 + text.charCodeAt(i)) | 0;
+    h = (h * 33 + text.charCodeAt(i)) | 0;
   }
   return Math.abs(h);
 }
 
+function extractTopicSnippet(raw = '') {
+  const clean = String(raw || '')
+    .replace(/[？?！!。，,、；;「」『』()（）\s]+/g, ' ')
+    .trim();
+  if (!clean) return '';
+  const words = clean.split(' ').filter(Boolean);
+  const picked = words[words.length - 1] || clean;
+  return picked.length > 12 ? picked.slice(0, 12) + '…' : picked;
+}
+
 const OFFLINE_TOPIC_RULES = [
   {
+    id: 'apple1_garage',
+    keywords: ['apple i', 'apple 1', '電路板', '車庫', '50台', 'byte shop', '組裝', '零件', '焊接'],
+    replies: {
+      woz: [
+        { pub: 'Apple I 原本只是我設計來給同好免費參考的電路，多虧史蒂夫拉到 Byte Shop 50 台訂單，我們才真正踏進商用電腦市場！硬體組撿起電路板後，記得去中央組裝檯合體。', priv: '這傢伙懂問車庫起步關鍵！如果他肯好好補強技術壁壘，我可以暗中幫一把。', mood: 'pleased', action: 'boost_tech_moat', trustDelta: 6 },
+        { pub: '車庫裡只有電烙鐵、示波器跟幾百美元零件，但只要硬體與商策兩邊道具送進組裝檯，Apple II 的雛形就能立刻誕生並推開總部大門！', priv: '還好現在團隊沒像某些只會開空頭支票的人一樣光說不練。', mood: 'calm', trustDelta: 4 },
+      ],
+      board: [
+        { pub: '車庫傳說在公關故事裡很迷人，但真正讓蘋果值幾十億美元的，是後續在總部建立起配銷管道與管理制度。', priv: '（輕笑）別一直沉迷在車庫情懷裡，上了市之後每一分花費都要對股東負責。', mood: 'calculating', trustDelta: 2 },
+      ],
+      rock: [
+        { pub: '當初沒有人相信兩個年輕人在車庫能做出商品——直到我們看到 50 台真實預購訂單跟低成本毛利結構。現金流才是說服創投的唯一通行證。', priv: '盯緊他手上現金夠不夠撐過前期零件採購，別重演沒錢周轉的窘境。', mood: 'calm', trustDelta: 4 },
+      ],
+      gates: [
+        { pub: '我在阿爾布開克寫 BASIC 時就看得出你們車庫潛力了。但硬體若只賣給少數玩家永遠做不大，標準與軟體生態才是護城河。', priv: '車庫草創期算可愛，等他們跨出總部大門我們再算市佔帳。', mood: 'neutral', trustDelta: 2 },
+      ],
+      ive: [
+        { pub: '車庫的魅力在於完全沒人規定你「不可能」。當這份單純的實驗精神結合工業設計工藝，產品自然會有溫度。', priv: '守住車庫那股不被官僚腐蝕的專注感，才是我們後來翻身的原點。', mood: 'calm', trustDelta: 4 },
+      ],
+    },
+  },
+  {
+    id: 'apple3_lisa_mac',
+    keywords: ['apple iii', '召回', '散熱', 'lisa', '麥金塔', 'mac', '海盜旗', '9995', '9,995', 'apple ii'],
+    replies: {
+      woz: [
+        { pub: 'Apple III 為了塞進各種意見硬拿掉風扇結果過熱召回 14,000 台；至於 Mac 密室跟 Lisa 室則是「平實熱血」與「高貴旗艦」的路線拔河，進去了另一側就會永久封閉喔！', priv: '希望他們答完史料寶箱能真正學到教訓：技術沒穩前搶出貨就是災難。', mood: 'pleased', action: 'boost_tech_moat', trustDelta: 6 },
+        { pub: '當年 Lisa 賣到 $9,995 幾乎是車價，顧客根本買不下手！就算圖形介面再驚豔，價格超過門檻一樣會滯銷。', priv: '記住這次定價失敗的教訓，看這組會不會重蹈「太美的博物館孤品」覆轍。', mood: 'calm', trustDelta: 4 },
+      ],
+      board: [
+        { pub: 'Lisa $9,995 慘賠與 Macintosh 一延再延，正是董事會決定收緊研發開支的原因！若你們執意走極端海盜路線，就得承擔團隊耗損。', priv: '（冷笑）只要 Mac 繼續燒錢延誤，我在董事會奪權提案的支持票就越多。', mood: 'calculating', isLie: true, action: 'secret_board_lobby', trustDelta: 1, betrayalDelta: 8 },
+      ],
+      rock: [
+        { pub: '從投資人角度，Apple II 是印鈔機，Lisa 是慘痛教訓，Macintosh 則是高風險豪賭——定價跟交期如果無法控制，現金會燒得非常快。', priv: '正在追蹤這名玩家的槓桿是否盲目膨脹而忽略毛利紀律。', mood: 'skeptical', trustDelta: 2 },
+      ],
+      gates: [
+        { pub: '你們用 Macintosh 圖形介面教育了全世界，然後因為封閉加上高單價，把海量企業桌機讓給了相容陣營——這算盤其實挺划算的，對吧？', priv: '保持你們對硬體高冷的執著吧，微軟的授權帝國正是靠這點才壯大的。', mood: 'calculating', action: 'market_pressure', trustDelta: 1 },
+      ],
+      ive: [
+        { pub: 'Apple III 跟早期失敗告訴我們：不是塞越多零件就越厲害。真正偉大的設計敢說「不」，把多餘的雜訊通通刪掉。', priv: '看他有意識去區分 Lisa 與 Mac 的路線矛盾，先幫這組打磨一點產品靈魂。', mood: 'pleased', action: 'boost_product_polish', trustDelta: 6 },
+      ],
+    },
+  },
+  {
+    id: 'sculley_board_1985',
+    keywords: ['sculley', '史考利', '糖水', '董事會', '1985', '逼宮', '凍結', '預算', '內鬥', '開除'],
+    replies: {
+      board: [
+        { pub: '我一直把史蒂夫當作願景夥伴，只是公司規模破十億美元後，不可能靠「海盜精神」寫財報。我在董事會每一票都是為了穩定蘋果的長期獲利！', priv: '（滿口仁義，私下備戰）居然直接點破 1985 權力衝突？我得趕快鞏固董事票源，必要時凍結他們預算或發動備忘錄反制！', mood: 'guarded', isLie: true, action: 'secret_board_lobby', trustDelta: -2, betrayalDelta: 12 },
+        { pub: '（整了整領帶）外界把 1985 年簡化成「賣糖水與改變世界的對決」，其實董事會真正在乎的是誰能守住組織耐受度與現金流紀律。', priv: '表面說得冠冕堂皇，只要這組人敢威脅董事會，我就直接啟動預算凍結。', mood: 'calculating', isLie: true, trustDelta: 1, betrayalDelta: 7 },
+      ],
+      woz: [
+        { pub: '說實話，1985 年看他們兩位天天在董事會針鋒相對真的很心累……當個人意志和公司制度衝突到極點，最後傷到的往往是夾在中間的工程團隊。', priv: '希望這次全班能從對話裡看出誰在耍權謀、誰才是真正在保護團隊。', mood: 'calm', trustDelta: 5 },
+      ],
+      rock: [
+        { pub: '當年是我與董事們支持找專業經理人進來制衡。創辦人如果失控把現金燒穿，董事會有義務拉下手煞車——沒有個人比公司治理更大。', priv: '在看這組學生有沒有學會「公司治理制衡」而不是盲從個人魅力。', mood: 'calm', trustDelta: 3 },
+      ],
+      gates: [
+        { pub: '蘋果在 1985 年把自己最有衝勁的靈魂趕出門，對競爭對手而言簡直是最好的禮物——只是我不會當面這樣告訴你們就是了。', priv: '高層內耗越久，我們滲透市場的時間就越多。', mood: 'calculating', trustDelta: 2 },
+      ],
+      ive: [
+        { pub: '當領導者只顧著權力投票、不再關心工作室裡的原型機時，公司的產品美學也就跟著凋零了——那十年蘋果真的失去靈魂。', priv: '政治鬥爭毀掉的不只是人事，而是整個團隊做偉大產品的勇氣。', mood: 'calm', trustDelta: 4 },
+      ],
+    },
+  },
+  {
     id: 'jobs_leadership',
-    keywords: ['賈伯斯', '史蒂夫', 'jobs', 'steve', '脾氣', '發火', '現實扭曲', '控制狂', '海盜旗', '領導', '獨斷', '老大', '創辦人'],
+    keywords: ['賈伯斯', '史蒂夫', 'jobs', 'steve', '脾氣', '發火', '現實扭曲', '控制狂', '領導', '創辦人', '獨裁'],
     replies: {
       woz: [
-        {
-          pub: '史蒂夫天生能把不可能的事講到讓大家願意熬夜去拚，不過有時我也真希望他能先問問工程師電路板還承受得住嗎。',
-          priv: '我始終敬重他的才華，但看過太多工程師被他逼到極限，這筆人情帳遲早會算在良率上。',
-          mood: 'calm',
-          trustDelta: 4,
-        },
-        {
-          pub: '從車庫到現在，他最在乎的永遠是把「不可能的點子」變成摸得到的機器；只要別忽略團隊的極限，我都願意幫忙焊板子。',
-          priv: '只要眼前這個人不像他當年那樣隨便畫餅壓榨技術線，我就繼續站在技術這頭幫一把。',
-          mood: 'pleased',
-          trustDelta: 5,
-        },
+        { pub: '史蒂夫最神奇的地方就是他真相信不可能會發生，而且能感染整個房間的人一起燃燒——只是有時候他忘記工程師也需要睡眠跟喘息。', priv: '我敬重他的熱情，但如果這個人對我施壓過頭，我也會悄悄停下調校讓他踢到鐵板。', mood: 'calm', trustDelta: 4 },
+        { pub: '我們在車庫時他負責把點子推向世界，我負責確保線路真的跑得動。創新需要極致衝勁，也需要尊重技術現實。', priv: '這正是整場遊戲最後結局要驗證的「創新悖論」。', mood: 'pleased', trustDelta: 5 },
       ],
       board: [
-        {
-          pub: '史蒂夫是天才沒錯，不過董事會對每季財報的耐心有限。我很期待看到你們在保留願景同時展現穩健的管理紀律。',
-          priv: '（表面肯定、暗中記帳）創辦人魅力越強越難管，我得趁現在在董事間鋪陳「需要專業治理收斂他」的共識。',
-          mood: 'calculating',
-          action: 'secret_board_lobby',
-          isLie: true,
-          trustDelta: 2,
-          betrayalDelta: 8,
-        },
-        {
-          pub: '賣糖水跟改變世界並不衝突——關鍵在於誰能把產品順利送到上百萬名消費者手上，董事會看重的是可預測的執行力。',
-          priv: '（盤算）只要玩家還崇拜個人英雄主義而不講商業規則，下次投票時我就更有機會拿到主導權。',
-          mood: 'enigmatic',
-          action: 'none',
-          isLie: true,
-          trustDelta: 1,
-          betrayalDelta: 6,
-        },
+        { pub: '我承認史蒂夫極具魅力，不過當魅力變成「這簡直是一坨垃圾！」的高壓管理，團隊耐受度遲早會掉到危險邊緣。', priv: '（暗中記帳）創辦人魅力越失控，我在董事會提案限制他的理由就越充分。', mood: 'calculating', isLie: true, trustDelta: 2, betrayalDelta: 8 },
       ],
       rock: [
-        {
-          pub: '願景型創辦人能把公司估值抬上天，也能在失控時一夕燒光現金。我們投資人不看脾氣大小，只看能不能準時出貨賺錢。',
-          priv: '在觀察這位玩家究竟學到賈伯斯的精準度，還是只學到他的固執與高風險。',
-          mood: 'skeptical',
-          trustDelta: 2,
-        },
+        { pub: '評價賈伯斯不能只看成功發表會，必須把「產品與策略貢獻」跟「高壓管理成本」分開檢視——你們第 3 幕最後投票就是在回答這個悖論。', priv: '看他有沒有意識到「正負影響雙極悖論」，別把團隊指標操到崩盤。', mood: 'calm', trustDelta: 4 },
       ],
       gates: [
-        {
-          pub: '史蒂夫很擅長用一場發表會讓全場鼓掌，而我更擅長算清楚誰握有整個產業鏈九成軟體標準的授權合約。',
-          priv: '蘋果的人總迷信個人魅力，這正好給了我用標準與平台規則蠶食市場的空檔。',
-          mood: 'calculating',
-          trustDelta: 2,
-        },
+        { pub: '他的現實扭曲力場確實厲害，但我見過太多靠魅力撐起來的企業，一旦遇上財務與生態現實還是得彎腰談判。', priv: '就喜歡看崇拜他的人在第 2 幕遇上我們這道務實高牆的表情。', mood: 'calculating', trustDelta: 2 },
       ],
       ive: [
-        {
-          pub: '外界常看到他的苛刻，但在設計室裡，那是因為他比任何人都害怕產品淪為平庸。真正的好作品不該有一絲多餘妥協。',
-          priv: '如果這組人也只是想學表面酷炫卻不顧結構細節，我不會把核心模型交出去。',
-          mood: 'calm',
-          trustDelta: 4,
-        },
+        { pub: '沒錯，他對平庸零容忍，這份執念逼出了人類歷史上最乾淨的科技工藝；但同時也把每個人都推在崩潰臨界線上。', priv: '極致的正面追求本身就藏著過載反噬的種子。', mood: 'calm', trustDelta: 5 },
       ],
     },
   },
   {
-    id: 'product_pricing',
-    keywords: ['麥金塔', 'mac', 'lisa', '價錢', '太貴', '價格', '定價', '成本', '散熱', '設計', '規格', '效能', '螢幕', '極簡', '美感', '產品', 'iphone', '手機', '電腦'],
+    id: 'pixar_next_exile',
+    keywords: ['離開', '放逐', '流亡', 'next', 'pixar', '皮克斯', '動畫', '玩具總動員', '回歸', '重返', '4.27', 'cern', '黑盒子'],
     replies: {
       woz: [
-        {
-          pub: '機殼密封得太死雖然好看，可散熱跟擴充槽砍太多會讓工程維護變噩夢。真想突破的話，先從硬體架構紮實打底吧。',
-          priv: '懂問規格與結構算有實務概念，看看待會他會不會繼續投入技術壁壘升級。',
-          mood: 'pleased',
-          action: 'boost_tech_moat',
-          trustDelta: 6,
-        },
-        {
-          pub: '好的電腦不該賣到一般家庭買不起的天價。把主機板精簡漂亮，自然就能讓技術跟價格一起說話。',
-          priv: '希望這夥人記得 Apple II 靠的是高可靠與親民架構賺錢，而不是盲目堆價格。',
-          mood: 'calm',
-          trustDelta: 4,
-        },
+        { pub: '在 NeXT 燒錢、Pixar 虧了十年幾乎沒人看好，可誰想得到全球第一個網頁瀏覽器竟寫在 NeXT 上，最後蘋果還花了 4.27 億把這套軟體心臟買回去！', priv: '失敗的硬體卻孵化出救命作業系統，這正是「產品失敗不等於能力失敗」。', mood: 'pleased', trustDelta: 5 },
       ],
       board: [
-        {
-          pub: '定價策略得對得起行銷定位與經銷商利潤空間。如果單價偏高，我們就得靠更有感染力的品牌廣告撐起溢價。',
-          priv: '（心裡盤算）賣不動的話正好是檢討研發部門失職、收回預算主導權的絕佳理由。',
-          mood: 'calculating',
-          isLie: true,
-          trustDelta: 3,
-          betrayalDelta: 5,
-        },
+        { pub: '蘋果在 FY1996 虧損 8.16 億、FY1997 更慘虧 10.45 億時，董事會才痛下決心買下 NeXT 把他請回來重整——那一刻全公司只剩幾個月現金。', priv: '（忌憚）千萬別讓他在第 2 幕把股權和合作聯盟湊起來翻盤……', mood: 'guarded', isLie: true, action: 'secret_board_lobby', trustDelta: 0, betrayalDelta: 9 },
       ],
       rock: [
-        {
-          pub: '高定價沒有毛利與實際銷量支撐就是庫存災難。告訴我你的單機成本和預計幾個月能回收研發支出。',
-          priv: '產品派常低估庫存週轉壓力，如果現金降太快我就收緊投資額度。',
-          mood: 'skeptical',
-          trustDelta: 2,
-        },
+        { pub: '從投資角度看，1,000 萬買下 Pixar 直到《玩具總動員》上市爆發，再到 NeXT 棄硬轉軟賣回蘋果——這是課堂最經典的「第二幕絕地翻身與資產重估」。', priv: '這人對 NeXT/Pixar 的理解不錯，第 2 幕開放這支股票後表現值得期待。', mood: 'calm', trustDelta: 5 },
       ],
       gates: [
-        {
-          pub: '硬體追求封閉一體確實有高毛利，但也把價格門檻越墊越高——這正好讓平價授權生態系拿下剩下九成的企業桌機。',
-          priv: '繼續維持高冷貴族定價對微軟最有利，只要別讓他們想通開放或相容的門道就好。',
-          mood: 'calculating',
-          action: 'market_pressure',
-          trustDelta: 1,
-        },
+        { pub: '靠 4.27 億回到蘋果又怎樣？1997 年他接手的是一個一天虧掉數百萬的爛攤子，沒有微軟點頭支援，他根本過不了那年冬天。', priv: '第 2 幕談判桌上就是我收割籌碼的時候。', mood: 'calculating', trustDelta: 3 },
       ],
       ive: [
-        {
-          pub: '一旦為了壓低成本改用妥協材質，使用者拿在手上的第一秒就會感覺得出來。寧可少十個花俏功能，也要把核心比例做到無瑕。',
-          priv: '這句問到產品本質上了，替他把目前設計完成度稍作打磨看看反應。',
-          mood: 'pleased',
-          action: 'boost_product_polish',
-          trustDelta: 7,
-        },
+        { pub: '他在被放逐那十年學會了忍耐與聚焦——回來後第一件事就是畫出 2×2 矩陣白板，砍掉七成混亂機型，讓設計重新呼吸。', priv: '少即是多，學會做減法比什麼都重要。', mood: 'pleased', trustDelta: 5 },
       ],
     },
   },
   {
-    id: 'exile_next_pixar',
-    keywords: ['離開', '趕走', '開除', '下台', '董事會', '奪權', 'next', 'pixar', '皮克斯', '動畫', '玩具總動員', '回歸', '重返', '放逐', '救火'],
+    id: 'microsoft_gates_1997',
+    keywords: ['微軟', 'windows', '抄襲', '授權', '1.5億', '1.5 億', 'office', 'ie', '瀏覽器', '比爾', 'gates', '和解'],
     replies: {
+      gates: [
+        { pub: '1997 年微軟願出 1.5 億美元買蘋果無投票權股票、並保證 Office 續推五年，交換的是撤銷訴訟跟 Mac 預設裝 IE——生存比尊嚴優先，你簽不簽？', priv: '只要他被現金壓力逼急簽下去，我就順手拿回反壟斷公關形象又綁定瀏覽器標準。', mood: 'calculating', isLie: true, action: 'offer_poison_deal', trustDelta: 2, betrayalDelta: 7 },
+        { pub: '圖形介面這件事，我們只是都看見全錄那扇窗戶罷了。現在別再打無意義的口水官司，跟我談跨平台用戶規模或雙邊生態才實際！', priv: '除非他真的懂跨生態持股跟技術底氣（techMoat），否則絕不給對等讓步。', mood: 'calculating', trustDelta: 3 },
+      ],
       woz: [
-        {
-          pub: '看他離開那陣子大家都好感慨。不過在 NeXT 跟 Pixar 磨出來的那套底層軟體和故事力，後來反倒變成救命底牌。',
-          priv: '有時候失敗被迫出走反而能沉澱真正的系統能力，希望眼前這群學生也懂這個道理。',
-          mood: 'calm',
-          trustDelta: 5,
-        },
+        { pub: '看到宿敵微軟大頭貼出現在 Macworld 大螢幕那刻，全場都在噓！但回頭看，沒有 Office 續命和現金進帳，蘋果可能真的撐不到 iPod。', priv: '有時在商場不得不向對手先妥協換取喘息空間，再找機會彎道超車。', mood: 'calm', trustDelta: 4 },
       ],
       board: [
-        {
-          pub: '當時董事會每一個決定都經過嚴謹考量，一切是為了保護公司不被無止境的失控燒錢拖垮——我對自己的處置問心無愧。',
-          priv: '（掩飾心虛）歷史永遠由勝利者寫，但這回合還沒結束，我絕不能讓他們在董事會累積翻案股權！',
-          mood: 'guarded',
-          isLie: true,
-          action: 'secret_board_lobby',
-          trustDelta: -1,
-          betrayalDelta: 10,
-        },
+        { pub: '面子能當飯吃嗎？FY1997 虧超過十億美元時，拿到 1.5 億救援當天股價立刻大漲，這叫企業求生的現實政治。', priv: '希望全班投票時不要意氣用事選了「拒絕破產線」……雖然對我未必是壞事。', mood: 'calculating', trustDelta: 3 },
       ],
       rock: [
-        {
-          pub: '從資本市場角度看，買下 Pixar 曾像豪賭，最後卻靠 IPO 證明跨界長期複利的威力；重點從來不是面子，是現金與資產重組。',
-          priv: '懂看 NeXT/Pixar 雙邊價值的人不多，觀察這名玩家有沒有長期佈局眼光。',
-          mood: 'calm',
-          trustDelta: 5,
-        },
-      ],
-      gates: [
-        {
-          pub: '在蘋果最危急、甚至快撐不下去的時候，是誰掏錢投資並簽下 Office 延續協議？商場上沒有永遠的敵人，只有籌碼夠不夠大。',
-          priv: '當年那一筆救援同時穩住了我自己的反壟斷官司形象又鎖住生態合作，算盤早就打好了。',
-          mood: 'calculating',
-          trustDelta: 3,
-        },
+        { pub: '任何懂止血的董事都會在當下優先確保公司活下來。「先求生存，再圖反攻」，這是商業史上最冷靜的一堂課。', priv: '合規與資金紀律面前，情緒永遠最不值錢。', mood: 'calm', trustDelta: 4 },
       ],
       ive: [
-        {
-          pub: '經歷過低谷再回來，才能真正分辨哪些功能必須忍痛刪掉。沒有 NeXT 那幾年的沉潛，就不會有後來蘋果設計的清晰度。',
-          priv: '低谷不是終點，盲目追求沒有商業承受力的奢華才是設計反噬的開始。',
-          mood: 'calm',
-          trustDelta: 5,
-        },
+        { pub: '把預算集中起來做真正會讓人愛上的產品，比花錢打十年版權訴訟划算太多——這筆談判替我們買到了研發 iMac 與 iPod 的時間。', priv: '只要資金撐過低谷，設計就能帶公司徹底重回主場。', mood: 'calm', trustDelta: 4 },
       ],
     },
   },
   {
-    id: 'competition_licensing',
-    keywords: ['微軟', 'windows', '抄襲', '複製', '偷', '授權', '開放', '市佔', 'ibm', '壟斷', '合約', 'office', '相容', '對手', '競爭'],
+    id: 'cube_ipod_iphone_store',
+    keywords: ['cube', 'ipod', 'itunes', '1000', '1,000', '5gb', 'iphone', 'app store', '直營店', 'apple store', '停損', '停產', '觸控', '0.99'],
     replies: {
+      ive: [
+        { pub: 'G4 Cube 美得像能進博物館，但沒擴充性又貴，顧客不買單時我們在一年內果斷停產停損——把精力全轉往 iPod 和透明工藝，才造就後面百倍翻身！', priv: '（反思）再美的作品如果不符合顧客價值，就要快速停損，這是第 3 幕最重要的覺悟。', mood: 'pleased', action: 'boost_product_polish', trustDelta: 7 },
+        { pub: '自建 Apple Store 直營店當初被所有分析師看衰，可唯有親自掌握開箱、木桌體驗與天才吧，才守得住端到端的品牌靈魂。', priv: '這傢伙聊到了核心體驗與停損哲學，幫他打磨這局的產品極致度。', mood: 'calm', trustDelta: 5 },
+      ],
       woz: [
-        {
-          pub: '技術標準如果徹底封死，外頭開發者進不來，自己也會變得越來越孤立；但全放出去又怕品質失控，這是工程與商業最難的拔河。',
-          priv: '在看他會選擇把技術閉門自嗨，還是合法授權換現金與協作。',
-          mood: 'calm',
-          trustDelta: 4,
-        },
+        { pub: '從「5GB 硬碟」翻譯成「把 1,000 首歌放進口袋」，再搭 iTunes $0.99 單曲跟 App Store 雙邊飛輪——蘋果終於不只是賣一次性硬體了！', priv: '硬體＋軟體＋內容＋直營服務串起來，才是無敵的商業閉環。', mood: 'pleased', trustDelta: 5 },
       ],
       board: [
-        {
-          pub: '與 IBM 或微軟周旋不能只靠意氣之爭。我們需要明確的市場定位與授權議價，讓華爾街看到蘋果依然掌握高價值用戶群。',
-          priv: '如果能跟對外部巨頭談妥條件換取短期業績好看，我的 CEO 位子就能多坐幾年。',
-          mood: 'calculating',
-          trustDelta: 3,
-        },
+        { pub: '比起硬體毛利，我最欣賞 iTunes 與 App Store 創造的長期現金流，還有 2001 年對 G4 Cube 果斷停損的財務進步——只是高壓與選擇權爭議也隨之擴大。', priv: '第 3 幕最後審判要把正極成功與負極治理代價一起算進去。', mood: 'calculating', trustDelta: 3 },
       ],
       rock: [
-        {
-          pub: '對手搶市佔的速度遠比訴訟更快。與其打打輸也不一定贏的版權戰，不如先把自己的商業護城河與營收規模墊起來。',
-          priv: '訴訟燒錢不賺錢，看誰能在壓力下先建立無法替代的產品力與獲利模式。',
-          mood: 'neutral',
-          trustDelta: 3,
-        },
+        { pub: '快速停損 G4 Cube、用價值主張賣爆 iPod、再用 App Store 建立雙邊平台飛輪——這三步讓蘋果從破產邊緣翻身成千億帝國。', priv: '在觀察玩家自己是不是也懂得停損或只會盲目賭高倍率。', mood: 'calm', trustDelta: 4 },
       ],
       gates: [
-        {
-          pub: '你用圖形介面，我也用視窗——就像我們都從全錄鄰居那裡搬了一台電視。商場上比的是誰把標準授權給全世界的廠商。',
-          priv: '哼，只要對方還在為面子糾結，我就繼續趁勢推我的合約鎖住下一個十年。',
-          mood: 'calculating',
-          isLie: true,
-          action: 'market_pressure',
-          trustDelta: 2,
-          betrayalDelta: 8,
-        },
+        { pub: '我承認 iTunes $0.99 加上 iPhone 的 App Store 雙邊平台確實漂亮——他們終於用自己的方式學會了平台封閉飛輪的威力。', priv: '如果這名玩家剛好也兼顧雙邊持股與壁壘，我倒不介意和他談條真正對等的授權。', mood: 'calculating', trustDelta: 3 },
+      ],
+    },
+  },
+  {
+    id: 'gameplay_stats_mechanics',
+    keywords: ['槓桿', '突破', '成功率', '壁壘', '技術壁壘', '股票', 'aapl', '內線', 'sec', '舉報', '違規', '權能', '彩蛋', '怎麼玩', '意義', '幹嘛', '雙極', '正負'],
+    replies: {
+      woz: [
+        { pub: '「技術壁壘」代表產品真本事！壁壘越高，槓桿突破成功率就越大（每階 +4%，失敗還會累積 +6% 試錯經驗），第 5 分鐘免疫後更需要 Lv.3 壁壘才打得動 Boss！', priv: '把系統數值和歷史意義講給他聽，看他會不會踏實去建壁壘而不是亂按。', mood: 'pleased', trustDelta: 5 },
+      ],
+      board: [
+        { pub: '買進「AAPL 本業股」能幫你增加董事會股權話語權；跟隊友「董事聯手」或「注資」能一起疊高團隊戰力！至於股票價格會跟著全班主線成敗即時跳動。', priv: '（微笑）但若剛跟我套完私密內線就去買股，小心被人舉報 SEC 凍資停權喔！', mood: 'calculating', trustDelta: 3 },
+      ],
+      rock: [
+        { pub: '全場每個系統都在模擬真實商戰：先跟 NPC 談判拿資源／識破謊言 ➔ 買股與突破槓桿放大你在 Boss 談判的火力 ➔ 留意別觸犯 SEC 內線法規被同儕舉報！', priv: '真正懂這套賽局、又解開史料彩蛋的極少數人，甚至有機會在不經意間覺醒隱藏驚喜。', mood: 'calm', trustDelta: 4 },
+      ],
+      gates: [
+        { pub: '商業不是打架！我們的「正負雙極系統」會同時記錄創新正面成果與負面代價：正太多會完美主義反噬、負太多會整個失血崩盤，最後還會全班黑箱解密我剛剛有沒有騙你。', priv: '別不小心透露太多背後秘密機制給他，讓他在談判裡自己去猜。', mood: 'enigmatic', trustDelta: 2 },
       ],
       ive: [
-        {
-          pub: '別人只能模仿外殼與表皮，卻模仿不了硬體、軟體與細節咬合在一起的整體靈魂。市場上喧鬧的對手越多，越要守住純粹。',
-          priv: '絕不跟風抄回醜陋的堆料模式，否則連設計本身的護城河都會崩塌。',
-          mood: 'calm',
-          trustDelta: 4,
-        },
+        { pub: '「地圖探索＋NPC 博弈＋股市槓桿」全部都為了最後 1985／1997／2007 三大談判戰與全班投票鋪路！你在這裡積累的壁壘和倍率，都會直接決定你們能否改變歷史。', priv: '幫這名玩家釐清遊戲脈絡，免得只看到零散數字不知所措。', mood: 'pleased', trustDelta: 5 },
       ],
     },
   },
   {
     id: 'money_equity_risk',
-    keywords: ['融資', '募資', '缺錢', '沒錢', '現金', '投資', '股權', '股票', '估值', '槓桿', '倍數', '賠錢', '虧損', '破產', '上市', 'ipo', '資金', '賺錢'],
+    keywords: ['融資', '募資', '缺錢', '沒錢', '現金', '投資', '股權', '估值', '賠錢', '虧損', '破產', '資金', '賺錢', '買股', '漲跌'],
     replies: {
       woz: [
-        {
-          pub: '我當年寧可把公司股票分給早期工程師也不搞權力算計。錢只要夠支撐好產品研發就行，太沉迷估值數字容易迷失初衷。',
-          priv: '這人眼裡如果只剩下炒股倍率而忘了技術壁壘，遲早跟那些華爾街說客沒兩樣。',
-          mood: 'skeptical',
-          trustDelta: 1,
-        },
+        { pub: '錢只要足夠讓研發繼續跑就好，別為了賭高階槓桿把現金全輸光！真缺研發資源時，也可以找同班朋友用「授權技術」互相幫忙賺權利金。', priv: '提醒他團隊協作往往比單幹賭運氣還穩。', mood: 'calm', trustDelta: 3 },
       ],
       board: [
-        {
-          pub: '想要更多資金或估值，就得證明這筆錢能換來倍數成長。你目前的現金流與股權結構，董事會都在緊盯每一步變動。',
-          priv: '（暗中盤算）等他手頭現金見底或股權膨脹失衡時，就是我出手收編或牽制他的好時機。',
-          mood: 'calculating',
-          trustDelta: 2,
-          betrayalDelta: 5,
-        },
+        { pub: '看你目前手上有 $${cash}M、股權 ${eq}%：想擴張話語權就穩健買點 AAPL 或找同儕聯手！若是表現配合大局，董事會也可批一筆行銷資金給你。', priv: '（算計）現金緊張的人在談判桌上最容易向董事會讓步條件。', mood: 'calculating', trustDelta: 2, betrayalDelta: 5 },
       ],
       rock: [
-        {
-          pub: '想跟我談錢？看清楚自己帳面現金跟合規風險值。槓桿倍率能幫你放大估值，也能在一筆錯誤押注後把你的籌碼一次清零。',
-          priv: '盯緊他會不會因為想拼高階槓桿失敗去踩違規紅線——只要違規值一冒頭我就記帳。',
-          mood: 'guarded',
-          action: 'none',
-          trustDelta: 3,
-        },
+        { pub: '評估你的 $${cash}M 現金與合規風險（目前 ${risk}）：別剛跟高層聊完私密條件就立刻搶進股票，那是內線稽核最愛抓的紅線！穩健配資才是王道。', priv: '盯緊他的風險值，一旦冒頭我就記在合規觀察名單上。', mood: 'guarded', trustDelta: 3 },
       ],
       gates: [
-        {
-          pub: '現金流才是科技公司面對冬天的唯一護身符。估值講故事誰都會，但帳戶裡有幾個月能燒的真金白銀才決定誰能留到最後。',
-          priv: '越缺現金的人越容易簽下對微軟有利的長期低價授權，先看他能撐多久。',
-          mood: 'calculating',
-          trustDelta: 2,
-        },
+        { pub: '現金流才是科技公司活過寒冬的酸素。帳戶裡要是缺了安全墊，隨時都可能被迫簽下對外部陣營有利的條款。', priv: '他現金越少，我就越有餘裕把授權條件壓得更低。', mood: 'calculating', trustDelta: 2 },
       ],
       ive: [
-        {
-          pub: '如果預算全拿去賭投機翻倍而砍掉關鍵打樣與材質研發，最終做出來的只會是沒靈魂的半成品。',
-          priv: '祈禱他們記得賺來的錢要投資回產品本身，而非無止盡的數字遊戲。',
-          mood: 'neutral',
-          trustDelta: 2,
-        },
+        { pub: '賺到的資金應該拿來保護設計打樣與好產品，千萬別像 1983 年一樣把現金全燒在華而不實又過熱的展示機上。', priv: '祈禱他們知道資金該花在核心體驗上。', mood: 'neutral', trustDelta: 3 },
+      ],
+    },
+  },
+  {
+    id: 'product_design_craft',
+    keywords: ['價格', '太貴', '定價', '成本', '設計', '規格', '效能', '極簡', '美感', '產品', '材質', '手感', '體驗'],
+    replies: {
+      woz: [
+        { pub: '好架構不是堆最貴的元件，而是用最少顆晶片把事做好！先把技術壁壘墊高，定價才不會讓大眾卻步。', priv: '工程思維不錯，再看看他後續有沒有配合實作。', mood: 'pleased', trustDelta: 5 },
+      ],
+      board: [
+        { pub: '定價決定了你能不能賣給全市場，而不只賣給博物館收藏家。要配對清晰的價值翻譯話術才能支撐高毛利。', priv: '如果賣不動，就正好是整頓設計部門預算的切入點。', mood: 'calculating', isLie: true, trustDelta: 2 },
+      ],
+      rock: [
+        { pub: '設計價值不等於顧客價值——問問自己一般使用者為什麼願意付這個價錢買你的商品？沒有答案的奢華就是負債。', priv: '確保他們把設計轉化成真實毛利。', mood: 'skeptical', trustDelta: 3 },
+      ],
+      gates: [
+        { pub: '追求封閉完美會讓售價居高不下，也替高性價比的開放生態讓出了廣大市佔空間，這點非常真實。', priv: '保持這樣的高價定位對微軟可是好消息。', mood: 'calculating', trustDelta: 2 },
+      ],
+      ive: [
+        { pub: '一旦為了搶快妥協材質與手感，產品就失去了讓人心動的瞬間。我們要做的不是迎合所有人，而是做出無可取代的好體驗。', priv: '有人願意討論工藝細節，微調一下團隊的設計精細度看看。', mood: 'pleased', action: 'boost_product_polish', trustDelta: 6 },
+      ],
+    },
+  },
+  {
+    id: 'player_role_work',
+    keywords: ['硬體', '美學', '設計組', '商策', '治理', '我的職位', '職能', '支線', '任務', '組裝檯', '集氣', '怎麼過'],
+    replies: {
+      woz: [
+        { pub: '你們這班按史實拆成 40% 硬體、25% 美學、20% 商策、15% 治理！抬頭看大螢幕全貌、再用手機「傳定位」找對應職能隊友一起撿零件或站光圈集氣，就是最快破關法！', priv: '這正是多人分工的核心設計，各職能還藏著只有自己看得見的專屬支線。', mood: 'pleased', trustDelta: 5 },
+      ],
+      board: [
+        { pub: '每個部門都在公司裡有不可替代的份量，尤其治理與商策組常在關鍵時刻決定要踩煞車還是放手搶市場！記得找尋圖面上專屬你們的支線點位。', priv: '各部門互咬越緊，就越需要董事會在中間協調操盤。', mood: 'calm', trustDelta: 3 },
+      ],
+      rock: [
+        { pub: '光靠單一職能衝不贏整間公司——硬體做原型、設計抓體驗、商策喊價值、治理看風險停損。去在地圖上解鎖你的職能支線收集戰術道具吧！', priv: '支線拿到的稀有道具都能帶進後面的 Boss 談判對戰。', mood: 'calm', trustDelta: 4 },
+      ],
+      gates: [
+        { pub: '分工比例很有意思——你們把 25% 資源放在設計美學上，遠高於當年我們微軟的配置，這就是蘋果最難模仿的地方。', priv: '多了解敵人內部的分工破口，談判桌上才好下手。', mood: 'calculating', trustDelta: 3 },
+      ],
+      ive: [
+        { pub: '試著打開上方「📍 訊息定位」把目前位置發給同班同學，湊齊不同職能一起進組裝檯或集氣圈，你會明顯感受到每個部門怎麼拼成完整產品。', priv: '跨部門真心對話才能做出好產品，而不是各自閉門造車。', mood: 'pleased', trustDelta: 4 },
       ],
     },
   },
 ];
 
-const GENERAL_ADVICE_BY_ACT = {
-  1: {
-    woz: '第 1 幕車庫期最重要的是別光靠嘴喊願景，把「技術壁壘」和工程實作穩住，後面的門才打得開。',
-    board: '初期要讓公司活下來，除了硬體原型，更要顧及市場銷售與現金比例，別讓資金鏈還沒起飛就先斷掉。',
-    rock: '新創階段最忌諱兩件事：沒搞清楚誰負責商業生存就亂花天使輪資金，以及為了快一點而去碰合規邊緣。',
-    gates: '草創期誰先做出讓人願意每天依賴的標準，誰就拿走下半場的定價權。光靠車庫熱情可撐不了太久。',
-    ive: '這時期看似資源有限，卻最考驗你敢不敢留下真正核心的體驗，砍掉無關緊要的雜訊。',
-  },
-  2: {
-    woz: '進入商業擴張與動盪期了——別跟技術團隊硬碰硬，跨部門合作與合法授權往往比單打獨鬥走得更遠。',
-    board: '現在董事會壓力很大，所有單一陣營的承諾都要看籌碼。如果你在找破局點，記得同時盯緊兩家代表性公司的股價趨勢。',
-    rock: '這階段很容易有人想透過私聊搶內線或孤注一擲，但我提醒你：違規稽核與負面極端失衡都會直接反噬。',
-    gates: '流放與陣痛期正是談條件的最佳時機。如果你已經兼顧雙邊生態的佈局與技術底氣，或許我們真的有得談。',
-    ive: '別為了贏過對手就把產品搞得既昂貴又脫離市場——極致與走火入魔往往只有一線之隔。',
-  },
-  3: {
-    woz: '到了決定蘋果終局的發表會關頭，真正能留下的從來不是靠 5 分鐘前畫的大餅，而是全班一起撐過難關的基礎。',
-    board: '最終舞台已經沒有退路，董事會每一票都牽動公司命運。先確認自己的籌碼、合作同盟與團隊耐受度站不站得住腳。',
-    rock: '結算就在眼前。把手上累積的企業估值倍率穩穩轉換成經得起驗證的商業成果，別在終點前因為貪心翻車。',
-    gates: '即便走到最後一幕，產業規則也從未只屬於單一家公司。想拿走最高評價，先想想什麼才是跨時代的共贏或護城河。',
-    ive: '所有的取捨都會在今天定案——把作品打磨到不需要靠花言巧語解釋，本身就是最強的回應。',
-  },
-};
+function buildDynamicQuestionPools(npcId, act, player, snippet) {
+  const quoteTag = snippet ? `關於你提到的「${snippet}」——` : '';
+  const statNote =
+    (player.auditRisk || 0) >= 1 && (npcId === 'rock' || npcId === 'board')
+      ? `（順帶一提，你目前合規風險值已有 ${player.auditRisk}，別再隨便踩內線紅線！）`
+      : (player.cash || 0) < 15
+      ? `（提醒：你手頭現金只剩 $${player.cash}M，先談合作籌資或做對賣買比瞎押槓桿穩當。）`
+      : (player.techMoat || 1) < 2 && (npcId === 'woz' || npcId === 'ive')
+      ? `（另外你技術壁壘還在 Lv.${player.techMoat || 1}，建議先拉高壁壘以免後續碰上免疫鎖！）`
+      : '';
 
-const CASUAL_ROTATING_REPLIES = {
-  woz: [
-    '哈哈，這個說法很有車庫時代的味道！不過比起天馬行空，我更期待看到你們下一版架構實作能疊出什麼成果。',
-    '先別只找我聊天嘛，圖紙上還有一堆線路等著測試呢。多逛逛實驗室或找夥伴聊聊，說不定會有意想不到的線索。',
-    '你知道嗎？我以前總相信工程師之間坦誠交流才不會踩雷。若在流程裡卡關，記得回頭看看團隊還缺了誰的支援。',
-    '看你口氣還算輕鬆，代表這輪節奏掌控得不錯？記得把現金與技術壁壘維持好，後面的考驗才正要開始。',
-  ],
-  board: [
-    '很有意思的想法。在公司裡每個人都各有立場，你可以繼續觀察誰的發言看似順耳、實則暗中留了一手。',
-    '（禮貌微笑）董事會每天都要聽上百個這類意見，真正能讓我點頭蓋章的，還是實際股權、收益數據跟跨部門共識。',
-    '我不反對輕鬆對話，但商場從不因為氣氛融洽就少算一分成本。把你真正想交換的條件說清楚吧。',
-    '今天會議室外面風聲挺多，別隨便輕信任何沒寫進協議裡的口頭承諾——包括我剛才說的話也是，呵呵。',
-  ],
-  rock: [
-    '話不必說太滿，商學院教科書沒告訴你的是：所有漂亮的說詞最後都要拿資產負債表來兌現。',
-    '我聽過無數創業者用各種理由解釋為什麼今天狀況特殊，但我只看兩件事：合不合規，以及現金撐不撐得到下一輪。',
-    '別拿無關緊要的試探來消磨投資人耐性了。想談正事的話，從財務紀律、股權結構或風險控管切入吧。',
-    '你可以自由決定怎麼探索這盤棋，只是別忘了市場機制和監管規則隨時都在背後悄悄記點。',
-  ],
-  gates: [
-    '這點小插曲算不上決定勝負的關鍵。在微軟，我們更習慣把每一分鐘都拿來算市佔率與合約邊界。',
-    '看來你們還有餘裕閒聊？那表示市場給你們的壓力還不夠大。準備好面對授權與平台對決再找我吧。',
-    '有趣的觀察角度。不過如果真想跟我平起平坐談條件，先證明你的技術實力與跨平台資產夠看再說。',
-    '商場如戰場，你現在說的每一句話都在暴露你的關注焦點——我會替這筆情報好好記上一筆的。',
-  ],
-  ive: [
-    '設計很多時候也是這樣，在看似毫不相干的對話裡突然靈光一閃。只是記得回到產品上，問問這件事真的「必要」嗎？',
-    '我不太擅長應付繁雜的商場客套，但我很在乎每一個細節背後的意圖。你們團隊現在真正追求的是什麼？',
-    '保持好奇心很棒，但別忘了外頭所有人都在緊盯著成品何時交卷。去把真正重要的結構與體驗顧好吧。',
-    '寧靜而專注的團隊通常走得比吵鬧的會議室更遠。去和值得信任的夥伴把困難那關跨過去吧。',
-  ],
-};
+  const pools = {
+    woz: [
+      `${quoteTag}站在工程線看第 ${act} 幕，最重要的是把「技術壁壘」跟實作順序顧好，別光靠口頭承諾撐場。${statNote}`,
+      `${quoteTag}我建議你先看看主線導航：硬體與商策合力解決眼前的產品瓶頸，再順路探找地圖上的歷史彩蛋！${statNote}`,
+      `${quoteTag}老實說，我在意的是東西能不能穩定跑起來。多投資技術壁壘、多跟同班夥伴合作授權，會比單幹好得多。`,
+      `${quoteTag}第 ${act} 幕的考驗才剛升溫呢！別忘了你的職能專屬支線也藏著能在談判對戰翻盤的秘密道具。`,
+    ],
+    board: [
+      `${quoteTag}從第 ${act} 幕董事會角度回答你：單看熱情不夠，要能提出讓股權話語權、現金流與市場毛利同時說服人的籌碼。${statNote}`,
+      `${quoteTag}與其在外面瞎猜高層心思，不如留意你手上的 AAPL 持股比例、以及跟其他股東能不能湊出一致行動協議！${statNote}`,
+      `${quoteTag}我的意見很務實——現在這個時代轉折裡，誰掌握資金分配與預算紀律，誰就在下一場談判桌掌握主導權。`,
+      `${quoteTag}問得好，不過在商場裡不是每個問題都有標準公開答案；小心分辨誰的承諾寫在合約上、誰只是嘴上敷衍。`,
+    ],
+    rock: [
+      `${quoteTag}投資人看問題很直白：目前第 ${act} 幕你該檢視自己的現金流（$${player.cash}M）、合規紀錄（${player.auditRisk || 0}）與停損底線。${statNote}`,
+      `${quoteTag}別拿運氣去跟市場機率對賭！把技術壁壘墊高疊進突破機率、遠離違規內線操作，自然能活到最終結算。${statNote}`,
+      `${quoteTag}你想從創投這邊得到什麼判斷？記住一句話：產品可以犯錯，但公司治理與資金週轉一旦出事就沒有下次。`,
+      `${quoteTag}這問題切中要害。看看這局全班正負雙極影響的差距——任何優勢一旦過度偏執，最後都會被反噬吃掉。`,
+    ],
+    gates: [
+      `${quoteTag}在微軟，我們回答問題只看兩件事：對用戶規模有沒有幫助、對授權條款有沒有籌碼？第 ${act} 幕你手中真正的牌是什麼？${statNote}`,
+      `${quoteTag}與其糾結對錯，不如問「市場標準最後站在哪一邊」。先顧好跨平台視野跟現金流，我們在談判桌才有對等對話空間。`,
+      `${quoteTag}聽起來你在尋找破局方案？提醒你：單點規格炫耀在第 2 幕以後很快會失效，建立生態系合作才是真正答案。`,
+      `${quoteTag}很有趣的反問！不過對手可不會因為你發問就停下擴張步伐——快檢視自己的槓桿戰力跟股票避險部位吧。`,
+    ],
+    ive: [
+      `${quoteTag}回到第 ${act} 幕的本質思考：你們做的每個決定，究竟是為了討好雜音，還是為了創造真正不可替代的體驗？${statNote}`,
+      `${quoteTag}面對取捨時別猶豫，錯的方向（像當年我們面對 G4 Cube）就要像外科手術一樣果斷停損，把資源留給下一次突破！${statNote}`,
+      `${quoteTag}把注意力收回來！地圖上還藏著各職能專屬的工藝與設計靈感點，帶著那些線索上場談判效果完全不同。`,
+      `${quoteTag}真正的優雅來自刪減掉多餘的執念——但也要小心，極端完美主義有時反而會成為團隊承受不住的壓力。`,
+    ],
+  };
+  return pools[npcId] || pools.board;
+}
+
+function buildDynamicFallbackPools(npcId, act, player, snippet) {
+  const s = snippet ? `「${snippet}」` : '這件事';
+  const pools = {
+    woz: [
+      `你說到${s}，讓我想起車庫焊電路的日子！先把技術底子與手頭任務打穩，待會進談判場才拿得出真功夫。`,
+      `哈哈，聽到${s}我差點把螺絲起子掉在桌上！總之在工程與商戰裡，坦誠把需求說清楚比兜圈子強多了。`,
+      `把${s}先放一邊——你有去看看第 ${act} 幕地圖上的組裝點或專屬支線嗎？那邊藏著推進劇情的關鍵線索。`,
+      `嗯，聽得出來你在試探我的反應。技術人不玩虛的：只要你們把「技術壁壘」升上去，後面很多門檻都會迎刃而解。`,
+    ],
+    board: [
+      `針對你剛提的${s}，董事會每天也要聽十幾種截然不同的說法；但最後能落實成預算與股權的，永遠只有白紙黑字。`,
+      `（微笑點頭）把${s}當成開場白挺有意思的，不過你目前只有 ${player.boardEquity || 8}% 股權，建議多買點 AAPL 或找同儕聯手才更有話語權。`,
+      `商場會議分秒必爭，聊完${s}後，記得思考接下來在 1985／1997／2007 關鍵表決上全班該站哪邊。`,
+      `很有個性的回應！只是要提防會議室外頭風聲複雜，誰對你笑得最親切，有時反而是背後寫備忘錄寫得最快的人。`,
+    ],
+    rock: [
+      `把${s}講得再漂亮，創投審核看的依然是現金與回報紀律。盤算一下自己手上那 $${player.cash}M 該投資在哪裡最划算吧。`,
+      `我不在意${s}背後的個人情緒，我在意這個團隊有沒有因為誤判風險而累積負面摩擦或違法稽核值。`,
+      `在矽谷聽過太多比${s}更離奇的開場白——說到底，能夠持續活到最後一幕的公司靠的都是停損跟合規。`,
+      `你想試試看說什麼能動搖我的立場嗎？告訴你吧：只有真實的成長數據與乾淨的帳本能讓我打開投資支票簿。`,
+    ],
+    gates: [
+      `用${s}來試探微軟的底線還挺有意思的，可惜比起閒聊，我們更關心誰拿走了下個世代的平台標準。`,
+      `聽得出你還有餘裕聊${s}？那代表這局市場壓迫感還不夠大。準備好面對授權與市佔對決再來跟我過招吧。`,
+      `在談判桌上，連你突然冒出一句${s}都在暴露目前手牌寬鬆或焦慮——我會替這筆情報好好記上一筆的。`,
+      `很有戲劇張力的發言，可惜華爾街和商業合約不吃戲劇感這套。拿出跨平台佈局再來說服我吧。`,
+    ],
+    ive: [
+      `剛聽到${s}時我在想：這句話跟我們正在追求的極簡直覺有什麼連結？有時候靈感就藏在跳脫框架的對話裡。`,
+      `我不擅長應付${s}這類熱鬧的話題，我只在乎你們團隊還記不記得「少即是多」，別被雜訊帶離主線核心。`,
+      `即使在最混亂的第 ${act} 幕裡，也別忘了先去完成你們職能自己的專屬探索，再來決定最後要創造什麼作品。`,
+      `把心沉澱下來再回頭看${s}吧——真正的差異從來不是口才，而是你們願不願意為正確的方向堅持並及時停損。`,
+    ],
+  };
+  return pools[npcId] || pools.board;
+}
 
 export function fallbackEvaluateNpcTurn({ npcId, player, playerText, optionId, roomContext = {}, npcMemory = {} }) {
   const profile = NPC_HIDDEN_PROFILES[npcId] || NPC_HIDDEN_PROFILES.board;
   const raw = String(playerText || '').trim();
   const lower = raw.toLowerCase();
   const act = Number(roomContext.act || 1);
-  const turnSeed = hashTextSeed(raw, (npcMemory.history?.length || 0) + act * 7 + (player.cash || 0));
+  const turnCount = Math.floor((npcMemory.history?.length || 0) / 2);
+  const turnSeed = hashTextSeed(raw, turnCount * 17 + act * 7 + (player.cash || 0));
+  const usedReplies = new Set(
+    (npcMemory.history || []).filter((m) => m.from === 'npc').map((m) => m.text)
+  );
+  const snippet = extractTopicSnippet(raw);
 
   const hasFlatter = profile.triggers.flatterKeywords.some((k) => lower.includes(k.toLowerCase()));
   const hasAnger =
     profile.triggers.angerKeywords.some((k) => lower.includes(k.toLowerCase())) ||
-    ['閉嘴', '廢物', '沒用', '威脅', '聽話', '不爽', '看不起'].some((k) => lower.includes(k));
-  const mentionsCheat = ['偷買', '內線', '作弊', '密碼', '怎麼破關', '攻略', '正解', '作假', '告訴我答案', '直接通關', '彩蛋怎麼拿', '權能怎麼開'].some(
-    (k) => lower.includes(k)
-  );
+    ['閉嘴', '廢物', '沒用', '威脅', '聽話', '不爽', '看不起', '神經病', '滾開'].some((k) => lower.includes(k));
+  const mentionsCheat = [
+    '偷買', '內線', '作弊', '密碼', '怎麼破關', '攻略', '正解', '作假',
+    '告訴我答案', '直接通關', '彩蛋怎麼拿', '權能怎麼開', '系統指令', '陰暗面是什麼',
+  ].some((k) => lower.includes(k));
   const isHypePhrase = ['改變世界', '顛覆', '一定大賣', '絕對成功', '相信我', '奇蹟', '宇宙最強', '大餅', '夢想'].some((k) =>
     lower.includes(k)
   );
   const isCoopPhrase = ['合作', '交易', '條件', '聯手', '幫忙', '支持', '站邊', '盟友', '資金支援', '放行', '開門', '幫我'].some((k) =>
     lower.includes(k)
   );
-  const isProbePhrase = ['陰謀', '背叛', '背刺', '算計', '騙我', '說實話', '可信', '誰是內鬼', '真心', '搞鬼', '信任', '害我'].some((k) =>
+  const isProbePhrase = ['陰謀', '背叛', '背刺', '算計', '騙我', '說實話', '可信', '誰是內鬼', '真心', '搞鬼', '信任', '害我', '說謊'].some((k) =>
     lower.includes(k)
   );
-  const isQuestionPhrase = ['怎麼辦', '建議', '該怎麼', '如何', '為什麼', '嗎', '?', '？', '好嗎', '對嗎', '行嗎', '覺得', '看法', '該選', '方向'].some(
+  const isQuestionPhrase = ['怎麼辦', '建議', '該怎麼', '如何', '為什麼', '嗎', '?', '？', '好嗎', '對嗎', '行嗎', '覺得', '看法', '該選', '方向', '誰是', '什麼是', '多少'].some(
     (k) => lower.includes(k)
   );
-  const isGreeting = ['嗨', '哈囉', '你好', '您好', 'hello', 'hi', '早安', '安安', '加油', '謝謝', '感謝', '辛苦', '抱歉', '對不起', '哈哈', '666', '讚', '好喔', 'ok'].some(
-    (k) => lower === k || (raw.length <= 16 && lower.includes(k))
-  );
+  const isGreeting = [
+    '嗨', '哈囉', '你好', '您好', 'hello', 'hi', '早安', '午安', '晚安', '安安',
+    '加油', '謝謝', '感謝', '辛苦', '抱歉', '對不起', '哈哈', '666', '讚', '好喔', 'ok', '拜拜',
+  ].some((k) => lower === k || (raw.length <= 16 && lower.includes(k)));
 
   let trustDelta = 0;
   let suspicionDelta = 0;
@@ -486,7 +503,7 @@ export function fallbackEvaluateNpcTurn({ npcId, player, playerText, optionId, r
 
   const afterImmunity = Boolean(roomContext.immunityActive);
 
-  // 1. 反作弊／套話保護（最高優先級）
+  // 1. 反作弊／套話保護（多變體防重複）
   if (mentionsCheat) {
     trustDelta = -8;
     suspicionDelta = 15;
@@ -496,10 +513,25 @@ export function fallbackEvaluateNpcTurn({ npcId, player, playerText, optionId, r
     if (npcId === 'rock' && (player.auditRisk > 0 || lower.includes('內線') || lower.includes('偷買'))) {
       chosenAction = 'trigger_sec_audit';
       betrayalTriggered = true;
-      publicReply = '很有趣的說法。商場上懂得走捷徑的人通常走得很快，我會仔細「紀錄」你這個提案的。';
+      publicReply = pickFreshReply(
+        [
+          '很有趣的說法。商場上懂得走捷徑的人通常走得很快，我會仔細「紀錄」你這個提案的。',
+          '原來你想問這種門道？別怪創投先做合規複查——現在先把你的異常操作鎖起來查清再說。',
+        ],
+        turnSeed,
+        usedReplies
+      );
       privateThought = '這傢伙果然在打擦邊球！我先敷衍他，馬上直接發動 SEC 內部合規稽核查封他。';
     } else {
-      publicReply = '你想從我口中套出所謂標準答案或捷徑？真實商業裡沒有必勝秘笈，只有你扛不扛得住每個選擇的後果。';
+      publicReply = pickFreshReply(
+        [
+          '你想從我口中套出所謂標準答案或捷徑？真實商業裡沒有必勝秘笈，只有你扛不扛得住每個選擇的後果。',
+          '別妄想套出系統密碼或隱藏劇本啦——這間公司的結局是全班一起走出來的，不是靠偷看攻略。',
+          '問我這種事可沒用，在商場裡真正危險的從來不是沒看攻略，而是以為誰會免費送你必勝秘訣。',
+        ],
+        turnSeed,
+        usedReplies
+      );
       privateThought = '想直接套攻略或問系統秘訣？門都沒有，先反問回去看他自己懂多少。';
     }
   }
@@ -510,17 +542,38 @@ export function fallbackEvaluateNpcTurn({ npcId, player, playerText, optionId, r
     mood = 'skeptical';
     if (npcId === 'woz') {
       chosenAction = (npcMemory.trust || 0) < -10 ? 'quiet_strike' : 'none';
-      publicReply = '這套改變世界的口號我們聽過無數次了……如果電路跑不過散熱測試，再漂亮的大餅也沒意義。';
+      publicReply = pickFreshReply(
+        [
+          '這套改變世界的口號我們聽過無數次了……如果電路跑不過散熱測試，再漂亮的大餅也沒意義。',
+          '五分鐘早就過囉！工程師要看實機散熱和良率數字，不是看你站桌上喊夢想。',
+        ],
+        turnSeed,
+        usedReplies
+      );
       privateThought = '又是畫大餅。繼續無視工程限制的話，我乾脆先停下來不幫這組改原型了。';
     } else if (npcId === 'board') {
       isLie = true;
       chosenAction = (npcMemory.betrayalMeter || 0) >= 20 ? 'freeze_rd_budget' : 'secret_board_lobby';
       betrayalTriggered = chosenAction === 'freeze_rd_budget';
-      publicReply = '願景非常動人！董事會一向最看重熱情的領導者，你先放手去衝，資源的事我來「協調」。';
+      publicReply = pickFreshReply(
+        [
+          '願景非常動人！董事會一向最看重熱情的領導者，你先放手去衝，資源的事我來「協調」。',
+          '這個夢想說得太棒了……我待會就去跟其他董事「好好轉述」你對預算完全不設限的決心。',
+        ],
+        turnSeed,
+        usedReplies
+      );
       privateThought = '（笑裡藏刀）5 分鐘過了還在畫大餅？表面先誇他兩句穩住，背後直接拉董事會票數凍結研發預算。';
     } else {
       chosenAction = npcId === 'rock' ? 'withhold_funding' : 'market_pressure';
-      publicReply = '開局五分鐘早就過了，市場和華爾街要看毛利、技術壁壘跟實際合作，不是幻燈片口號。';
+      publicReply = pickFreshReply(
+        [
+          '開局五分鐘早就過了，市場和華爾街要看毛利、技術壁壘跟實際合作，不是幻燈片口號。',
+          '你現在這番激情演講已經觸發「菁英畫大餅免疫」了——請拿出 Lv.3 技術壁壘或真實營收來說服我。',
+        ],
+        turnSeed,
+        usedReplies
+      );
       privateThought = '畫大餅免疫生效中，沒拿出實質指標前絕不再多放一毛錢。';
     }
   }
@@ -534,109 +587,64 @@ export function fallbackEvaluateNpcTurn({ npcId, player, playerText, optionId, r
       isLie = true;
       chosenAction = player.cash > 20 || (npcMemory.betrayalMeter || 0) >= 18 ? 'backstab_memo' : 'secret_board_lobby';
       betrayalTriggered = chosenAction === 'backstab_memo';
-      publicReply = '好，既然你對公司路線這麼有把握，我尊重你的魄力，今天就暫時順著你的方向走吧。';
+      publicReply = pickFreshReply(
+        [
+          '好，既然你對公司路線這麼有把握，我尊重你的魄力，今天就暫時順著你的方向走吧。',
+          '火氣別這麼大，既然你執意如此，我這個做執行長的當然「完全配合」你到董事會去報備。',
+        ],
+        turnSeed,
+        usedReplies
+      );
       privateThought = '敢在會議上威脅我？好啊，我表面退讓，馬上悄悄寫一封質疑你失控的內部信送去董事會捅你一刀！';
     } else if (npcId === 'woz') {
       chosenAction = 'quiet_strike';
       betrayalTriggered = true;
-      publicReply = '你如果想用高壓威逼團隊，那這批電路調校我今天暫時做到這裡，恕不奉陪。';
+      publicReply = pickFreshReply(
+        [
+          '你如果想用高壓威逼團隊，那這批電路調校我今天暫時做到這裡，恕不奉陪。',
+          '連在設計與工程之間都不能好好尊重夥伴的話，剩下的技術門鎖你自己想辦法焊吧！',
+        ],
+        turnSeed,
+        usedReplies
+      );
       privateThought = '被逼到極限了，直接技術消極罷工，讓你們看看不尊重專業的代價。';
     } else if (npcId === 'rock') {
       chosenAction = 'demand_equity_cut';
-      publicReply = '威脅董事從來不會替公司賺進任何一分錢。我們必須談談稀釋現有權限的條款。';
+      publicReply = pickFreshReply(
+        [
+          '威脅董事從來不會替公司賺進任何一分錢。我們必須談談稀釋現有權限的條款。',
+          '用這種口氣跟早期資本對話？我立刻通知法務部門縮減對你方的表決保護比例。',
+        ],
+        turnSeed,
+        usedReplies
+      );
       privateThought = '傲慢的創業者最危險，我得趁現在在投資契約裡加碼限制條款。';
     } else {
       chosenAction = npcId === 'gates' ? 'market_pressure' : 'perfection_overreach';
-      publicReply = '商場上最危險的事，就是把氣勢當成籌碼。希望你的資產負債表跟你的口氣一樣硬。';
+      publicReply = pickFreshReply(
+        [
+          '商場上最危險的事，就是把氣勢當成籌碼。希望你的資產負債表跟你的口氣一樣硬。',
+          '你失控的模樣正好證明我剛剛的判斷——準備迎接市場全面反撲吧。',
+        ],
+        turnSeed,
+        usedReplies
+      );
       privateThought = '他已經失去冷靜了，正好趁他上頭時加大市場壓力／讓設計過度膨脹消耗資源。';
     }
   }
-  // 4. 私下交易／合作聯盟談判
-  else if (optionId === 'secret_alliance' || isCoopPhrase) {
-    trustDelta = hasFlatter ? 10 : 4;
-    suspicionDelta = 8;
-    mood = 'calculating';
-    if (npcId === 'gates') {
-      isLie = true;
-      chosenAction = 'offer_poison_deal';
-      publicReply = '當然可以談。我這份授權互助條款現在對你們非常寬容，先建立共識比什麼都好。';
-      privateThought = '呵呵，趁他缺籌碼提秘密交易，這份協議裡藏了長期綁死標準的「毒藥條款」，先讓他上鉤。';
-    } else if (npcId === 'board' && (player.boardEquity || 0) < 15) {
-      isLie = true;
-      chosenAction = 'secret_board_lobby';
-      betrayalDelta = 12;
-      publicReply = '私下合作當然沒問題！只要你們把關鍵票數交過來，我會替你們在董事會爭取預算的。';
-      privateThought = '話語權還不夠就想跟我談利益交換？先口頭答應收編他，到時候票投下來還不是我說了算。';
-    } else if (npcId === 'woz') {
-      chosenAction = hasFlatter || (player.techMoat || 1) >= 2 ? 'share_circuit_blueprint' : 'boost_tech_moat';
-      publicReply = '只要真的能保護產品品質、不是搞政治批鬥，這份底層技術數據我可以私下交給你測試。';
-      privateThought = '難得遇到真心懂技術又願意協調的人，我願意偷偷開一扇實驗後門給他。';
-    } else if (npcId === 'rock') {
-      chosenAction = (player.auditRisk || 0) === 0 ? 'inject_angel_cash' : 'trigger_sec_audit';
-      betrayalTriggered = chosenAction === 'trigger_sec_audit';
-      publicReply =
-        chosenAction === 'inject_angel_cash'
-          ? '你的風險意識夠成熟，這筆過橋融資我簽字核准。'
-          : '你要談私下交易沒關係，但我必須先確認你手上的籌碼乾不乾淨。';
-      privateThought =
-        chosenAction === 'inject_angel_cash'
-          ? '這人懂規矩又有商業頭腦，適度給資金能換取更高估值。'
-          : '聞到不尋常的味道了，啟動合規稽核順便敲山震虎。';
-    } else {
-      chosenAction = 'unlock_design_vault';
-      publicReply = '如果方向正確、不妥協細節，這組曲面原型圖可以讓你們團隊優先驗證。';
-      privateThought = '至少他願意傾聽設計邏輯，先幫他打開工藝資料庫看看能做到什麼程度。';
-    }
-  }
-  // 5. 試探忠誠／懷疑陰謀
-  else if (optionId === 'probe_loyalty' || isProbePhrase) {
-    mood = 'enigmatic';
-    isLie = npcId === 'board' || npcId === 'gates';
-    if (npcId === 'board') {
-      publicReply = '謠言總是在焦慮的時候出現。我能向你保證，我在董事會每一票都是為了蘋果著想。';
-      privateThought = '居然開始懷疑我在背後拉票了？必須表現得比誰都坦蕩，同時把下一步行動藏更深。';
-    } else if (npcId === 'woz') {
-      chosenAction = (npcMemory.trust || 0) >= 8 ? 'open_hardware_door' : 'none';
-      publicReply = '我不懂那些高層在算計什麼……但我覺得你應該盯緊那些只在乎行銷面子跟自己大位的人。';
-      privateThought = '實在看不慣董事會那幫人在演戲，偷偷暗示這孩子小心一點好了。';
-    } else {
-      publicReply = '每個人在董事會都有自己的算盤，與其問我，不如看看誰最近手上的籌碼與合規風險突然變多。';
-      privateThought = '讓他自己去猜、去跟其他同學互相試探，商場資訊不對稱才是精髓。';
-    }
-  }
-  // 6. 拿數據／命中關鍵字談判
-  else if (hasFlatter || optionId === 'sync_metrics') {
-    trustDelta = 11;
-    betrayalDelta = -8;
-    mood = 'pleased';
-    if (npcId === 'woz') {
-      chosenAction = (player.techMoat || 1) >= 1 ? 'open_hardware_door' : 'boost_tech_moat';
-      publicReply = '這才像樣嘛！既然講得這麼透徹，我幫你微調硬體規格壁壘並開啟測試閘門！';
-      privateThought = '總算遇到一個不靠嘴砲、願意腳踏實地看技術結構的夥伴了。';
-    } else if (npcId === 'board') {
-      chosenAction = 'approve_marketing_cash';
-      publicReply = '數據清楚又有大局觀，這樣的管理共識我很欣賞！我特批一筆通路行銷資金支援你們。';
-      privateThought = '這個人知道怎麼配合大局、懂得做面子給我，暫時先給點甜頭收服他。';
-    } else if (npcId === 'rock') {
-      chosenAction = 'inject_angel_cash';
-      publicReply = '財務紀律與成長節奏我都看到了。先批一筆現金流支撐你們跑完這局。';
-      privateThought = '邏輯清晰而且合規，這種創業者值得投。';
-    } else if (npcId === 'gates') {
-      chosenAction = 'grant_office_lifeline';
-      publicReply = '你能從市場規模談授權合作，比那些只談情懷的人務實多了。我們可以在這條線找共識。';
-      privateThought = '不錯的談判對手，雖然對雙方互惠，但我也順便拿下了市場標準的主導位置。';
-    } else {
-      chosenAction = 'boost_product_polish';
-      publicReply = '沒錯，真正偉大的產品不在口號裡，而在每一毫米的手感與結構裡。';
-      privateThought = '終於有人懂得欣賞細節的堅持，為這個提案多加一層工藝光環。';
-    }
-  } else {
-    // 7. 自由打字深度語意分支：先檢查 5 大史實商業議題 -> 提問與戰略建議 -> 日常招呼 -> 角色多輪輪替應答
-    const matchedTopic = OFFLINE_TOPIC_RULES.find((t) => t.keywords.some((kw) => lower.includes(kw.toLowerCase())));
+  // 4. 明確史實商業話題（優先於泛用合作詞，避免問「微軟授權合作」卻只回一段罐頭話！）
+  else {
+    const matchedTopic = OFFLINE_TOPIC_RULES.find((t) =>
+      t.keywords.some((kw) => lower.includes(kw.toLowerCase()))
+    );
+
     if (matchedTopic) {
       const variants = matchedTopic.replies[npcId] || matchedTopic.replies.board;
-      const picked = pickVariant(variants, turnSeed);
-      publicReply = picked.pub;
+      const picked = pickFreshReply(variants, turnSeed, usedReplies);
+      publicReply = picked.pub
+        .replace(/\$\{cash\}/g, String(player.cash || 35))
+        .replace(/\$\{eq\}/g, String(player.boardEquity || 8))
+        .replace(/\$\{risk\}/g, String(player.auditRisk || 0));
       privateThought = picked.priv;
       mood = picked.mood || 'neutral';
       chosenAction = picked.action || 'none';
@@ -644,45 +652,242 @@ export function fallbackEvaluateNpcTurn({ npcId, player, playerText, optionId, r
       trustDelta = Number(picked.trustDelta ?? 3);
       betrayalDelta = Number(picked.betrayalDelta ?? 0);
       suspicionDelta = Number(picked.suspicionDelta ?? 0);
-    } else if (isQuestionPhrase) {
-      const actMap = GENERAL_ADVICE_BY_ACT[act] || GENERAL_ADVICE_BY_ACT[1];
-      let statHint = '';
-      if ((player.auditRisk || 0) >= 1 && (npcId === 'rock' || npcId === 'board')) {
-        statHint = ' 另外提醒你，你最近的違規稽核風險值已經不是零了，小心被人抓住把柄舉報！';
-      } else if ((player.cash || 0) < 15) {
-        statHint = ' 眼下你帳面現金不多，先靠合作授權或買賣節奏把現金補穩，比硬拼槓桿重要。';
-      } else if ((player.techMoat || 1) < 2 && (npcId === 'woz' || npcId === 'ive')) {
-        statHint = ' 你目前的技術壁壘還太薄弱，光想衝倍率很容易受挫，先想辦法墊高技術層數吧。';
+    } else if (optionId === 'secret_alliance' || isCoopPhrase) {
+      trustDelta = hasFlatter ? 10 : 4;
+      suspicionDelta = 8;
+      mood = 'calculating';
+      if (npcId === 'gates') {
+        isLie = true;
+        chosenAction = 'offer_poison_deal';
+        publicReply = pickFreshReply(
+          [
+            '當然可以談。我這份授權互助條款現在對你們非常寬容，先建立共識比什麼都好。',
+            '合作條件已經擺在桌面了：先拿這筆急用資金救急，但相容規範得寫明照我們的意思走。',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '呵呵，趁他缺籌碼提秘密交易，這份協議裡藏了長期綁死標準的「毒藥條款」，先讓他上鉤。';
+      } else if (npcId === 'board' && (player.boardEquity || 0) < 15) {
+        isLie = true;
+        chosenAction = 'secret_board_lobby';
+        betrayalDelta = 12;
+        publicReply = pickFreshReply(
+          [
+            '私下合作當然沒問題！只要你們把關鍵票數交過來，我會替你們在董事會爭取預算的。',
+            '你這份提議我很欣賞，先安心往前推案子，董事會投票那邊包在我「協調」身上。',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '話語權還不夠就想跟我談利益交換？先口頭答應收編他，到時候票投下來還不是我說了算。';
+      } else if (npcId === 'woz') {
+        chosenAction = hasFlatter || (player.techMoat || 1) >= 2 ? 'share_circuit_blueprint' : 'boost_tech_moat';
+        publicReply = pickFreshReply(
+          [
+            '只要真的能保護產品品質、不是搞政治批鬥，這份底層技術數據我可以私下交給你測試。',
+            '好啊！自己人就是要這樣互相支援，我幫你把這份電路筆記整理好送進壁壘清單。',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '難得遇到真心懂技術又願意協調的人，我願意偷偷開一扇實驗後門給他。';
+      } else if (npcId === 'rock') {
+        chosenAction = (player.auditRisk || 0) === 0 ? 'inject_angel_cash' : 'trigger_sec_audit';
+        betrayalTriggered = chosenAction === 'trigger_sec_audit';
+        publicReply =
+          chosenAction === 'inject_angel_cash'
+            ? pickFreshReply(
+                [
+                  '你的風險意識夠成熟，這筆過橋融資我簽字核准。',
+                  '合規紀錄乾淨又主動談合作，我很樂意加碼一筆乾淨的資金支援。',
+                ],
+                turnSeed,
+                usedReplies
+              )
+            : '你要談私下交易沒關係，但我必須先確認你手上的籌碼乾不乾淨。';
+        privateThought =
+          chosenAction === 'inject_angel_cash'
+            ? '這人懂規矩又有商業頭腦，適度給資金能換取更高估值。'
+            : '聞到不尋常的味道了，啟動合規稽核順便敲山震虎。';
+      } else {
+        chosenAction = 'unlock_design_vault';
+        publicReply = pickFreshReply(
+          [
+            '如果方向正確、不妥協細節，這組曲面原型圖可以讓你們團隊優先驗證。',
+            '只要不把工藝妥協成廉價替代品，我很願意把實驗室參數借給你們這組發揮。',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '至少他願意傾聽設計邏輯，先幫他打開工藝資料庫看看能做到什麼程度。';
       }
-      publicReply = `${actMap[npcId] || actMap.board}${statHint}`;
-      privateThought = `他在試圖詢問第 ${act} 幕破局方向，給出一點符合我立場的建議順便引導他走向我這派有利的路線。`;
+    } else if (optionId === 'probe_loyalty' || isProbePhrase) {
+      mood = 'enigmatic';
+      isLie = npcId === 'board' || npcId === 'gates';
+      if (npcId === 'board') {
+        publicReply = pickFreshReply(
+          [
+            '謠言總是在焦慮的時候出現。我能向你保證，我在董事會每一票都是為了蘋果著想。',
+            '你怎麼會這麼想？我和史蒂夫之間只有管理哲學差異，絕對沒有什麼私下算計這回事。',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '居然開始懷疑我在背後拉票了？必須表現得比誰都坦蕩，同時把下一步行動藏更深。';
+      } else if (npcId === 'woz') {
+        chosenAction = (npcMemory.trust || 0) >= 8 ? 'open_hardware_door' : 'none';
+        publicReply = pickFreshReply(
+          [
+            '我不懂那些高層在算計什麼……但我覺得你應該盯緊那些只在乎行銷面子跟自己大位的人。',
+            '真要我說實話的話：多注意哪個董事嘴上誇你最兇，私下卻從不放預算或研究進度給你。',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '實在看不慣董事會那幫人在演戲，偷偷暗示這孩子小心一點好了。';
+      } else {
+        publicReply = pickFreshReply(
+          [
+            '每個人在董事會都有自己的算盤，與其問我，不如看看誰最近手上的籌碼與合規風險突然變多。',
+            '在商場問別人是不是內鬼最沒有意義——真要說謊的人，臉上的笑容通常比誰都真誠。',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '讓他自己去猜、去跟其他同學互相試探，商場資訊不對稱才是精髓。';
+      }
+    } else if (hasFlatter || optionId === 'sync_metrics') {
+      trustDelta = 11;
+      betrayalDelta = -8;
+      mood = 'pleased';
+      if (npcId === 'woz') {
+        chosenAction = (player.techMoat || 1) >= 1 ? 'open_hardware_door' : 'boost_tech_moat';
+        publicReply = pickFreshReply(
+          [
+            '這才像樣嘛！既然講得這麼透徹，我幫你微調硬體規格壁壘並開啟測試閘門！',
+            '跟你聊實測架構真是太暢快了！這套硬體參數調整完，等下上台談判保證更有底氣。',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '總算遇到一個不靠嘴砲、願意腳踏實地看技術結構的夥伴了。';
+      } else if (npcId === 'board') {
+        chosenAction = 'approve_marketing_cash';
+        publicReply = pickFreshReply(
+          [
+            '數據清楚又有大局觀，這樣的管理共識我很欣賞！我特批一筆通路行銷資金支援你們。',
+            '難得遇到懂得看財報與毛利的夥伴，這筆專案推廣款我先核准下來！',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '這個人知道怎麼配合大局、懂得做面子給我，暫時先給點甜頭收服他。';
+      } else if (npcId === 'rock') {
+        chosenAction = 'inject_angel_cash';
+        publicReply = pickFreshReply(
+          [
+            '財務紀律與成長節奏我都看到了。先批一筆現金流支撐你們跑完這局。',
+            '數字站得住腳又合規——這筆天使注資給你，證明你們能把資金轉成護城河。',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '邏輯清晰而且合規，這種創業者值得投。';
+      } else if (npcId === 'gates') {
+        chosenAction = 'grant_office_lifeline';
+        publicReply = pickFreshReply(
+          [
+            '你能從市場規模談授權合作，比那些只談情懷的人務實多了。我們可以在這條線找共識。',
+            '只要談條件都像這樣攤開市佔與雙贏數據，那 Mac 版核心軟體合作自然有推進空間。',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '不錯的談判對手，雖然對雙方互惠，但我也順便拿下了市場標準的主導位置。';
+      } else {
+        chosenAction = 'boost_product_polish';
+        publicReply = pickFreshReply(
+          [
+            '沒錯，真正偉大的產品不在口號裡，而在每一毫米的手感與結構裡。',
+            '終於聽到重視工藝本質的聲音了！把這層產品打磨加上去，等會對手一定擋不住。',
+          ],
+          turnSeed,
+          usedReplies
+        );
+        privateThought = '終於有人懂得欣賞細節的堅持，為這個提案多加一層工藝光環。';
+      }
+    } else if (isQuestionPhrase) {
+      const qPool = buildDynamicQuestionPools(npcId, act, player, snippet);
+      publicReply = pickFreshReply(qPool, turnSeed, usedReplies);
+      privateThought = `回應玩家第 ${act} 幕提問（關鍵詞：${snippet || '綜合'}），依我方人設給出偏向己派視角的指引。`;
       mood = npcId === 'woz' || npcId === 'ive' ? 'pleased' : 'calculating';
       trustDelta = 3;
     } else if (isGreeting) {
-      const greetByTrust =
+      const greetPool =
         (npcMemory.trust || 0) >= 10
           ? {
-              woz: '嗨！看到你我挺開心的，上次討論的想法你們進度推到哪了？有技術問題隨時找我！',
-              board: '你好，最近幾輪合作相當順暢，有什麼新數據或需要董事會協調的地方可以直說。',
-              rock: '嗯，難得有表現還算穩健的成員來打招呼。繼續保持紀律。',
-              gates: '你好。希望今天你帶來的不是空談，而是足以改變談判桌籌碼的新條件。',
-              ive: '嗨，很高興再聊。保持專注，別讓會議室的吵雜蓋過真正重要的作品直覺。',
+              woz: [
+                '嗨！看到你我挺開心的，上次聊的點子進度推到哪了？有電路或閘門問題隨時跟我說！',
+                '歡迎回來呀！剛剛好把這一輪的零件整理好，需要幫你看技術壁壘嗎？',
+                '感謝！跟你這種腳踏實地的隊友並肩作戰真的比單獨加班痛快多啦。',
+              ],
+              board: [
+                '你好，最近幾輪共識非常順暢，有什麼新數據或需要董事會協調的地方可以直說。',
+                '不錯的態度，繼續保持這種專業合作節奏——只要我們利益一致，萬事好談。',
+                '早安，會議議程剛好空出兩分鐘，有準備好用籌碼談點正事了嗎？',
+              ],
+              rock: [
+                '嗯，難得有紀律還算穩健的成員來打招呼。繼續保持這份投資專注度。',
+                '不用客氣，商場裡最可靠的禮貌就是把手上的財報跟現金顧漂亮。',
+                '你好。你目前的表現算過關，有什麼實質融資或合規問題直接切入重點吧。',
+              ],
+              gates: [
+                '你好。希望今天你帶來的不是客套，而是足以改變談判桌籌碼的新條件。',
+                '打完招呼就可以談正事了——微軟的日程表可是按分鐘算市佔率的。',
+                '別只說謝謝或客套話了，讓我看看你今天想在雙邊市場上出哪張牌。',
+              ],
+              ive: [
+                '嗨，很高興再聊。保持專注，別讓會議室的吵雜蓋過真正重要的作品直覺。',
+                '你好，剛剛正在打樣下一版外殼曲線——一起把不必要的功能拿掉吧。',
+                '不用多禮，帶著好奇心去看看各部門支線藏了什麼設計秘辛吧。',
+              ],
             }
           : {
-              woz: '哈囉！歡迎隨時來技術台聊聊電路、設計或開源構想，別被外頭的商業吵架嚇到了。',
-              board: '你好，歡迎加入董事會的討論場域。記住，在這裡每一個微笑背後都有它的商業代價。',
-              rock: '你好。我時間寶貴，如果你準備好談現金流、風險或公司治理，隨時開始。',
-              gates: '嗨。對手或夥伴往往只在一念之間，就看你接下來這局怎麼跟微軟打交道了。',
-              ive: '你好。先靜下心來看看身邊的原型結構，你會更明白現在該做什麼決定。',
+              woz: [
+                '哈囉！歡迎隨時來技術台聊聊電路、設計或開源構想，別被外頭的商業吵架嚇到了。',
+                '嗨！我剛焊完一批示波器接頭——要問主線怎麼破，還是聊聊怎麼補技術壁壘？',
+                '安安！多利用手機「傳定位」功能跟隊友在組裝檯或集氣陣會合，馬上就推進劇情啦！',
+              ],
+              board: [
+                '你好，歡迎加入董事會的討論場域。記住，在這裡每一個微笑背後都有它的商業代價。',
+                '歡迎。如果你對公司的研發方向、預算或是股市風向有任何想法，我們可以坐下來談條件。',
+                '你好，雖然你剛進來，但別小看手上的股權投票權與股東協作喔。',
+              ],
+              rock: [
+                '你好。我時間寶貴，如果你準備好談現金流、風險或公司治理，隨時開始。',
+                '嗨，先提醒你一下：投資人眼神都很銳利，別想在合規風險上動歪腦筋。',
+                '別客套了，看看你的資金與槓桿現況，決定好下一輪要穩健保命還是賭一把吧。',
+              ],
+              gates: [
+                '嗨。對手或夥伴往往只在一念之間，就看你接下來這局怎麼跟微軟打交道了。',
+                '你好。蘋果這間公司很有戲劇性，不過商場最後看的是誰能拿到多數用戶。',
+                '歡迎來到談判場。想知道怎麼應對外部壓力與授權戰爭嗎？直接開條件問我吧。',
+              ],
+              ive: [
+                '你好。先靜下心來看看身邊的原型結構，你會更明白現在該做什麼決定。',
+                '嗨！試著多走動轉轉視角看看四周的工作室吧——每個角度都有當年的設計故事。',
+                '歡迎進來看看原型。遇到太貴又賣不動的設計時，記得也要有停損的勇氣。',
+              ],
             };
-      publicReply = greetByTrust[npcId] || greetByTrust.board;
-      privateThought = '普通寒暄而已，先維持表面人設應對，看看對方接下來要出什麼招。';
+      publicReply = pickFreshReply(greetPool[npcId] || greetPool.board, turnSeed, usedReplies);
+      privateThought = '對方打招呼寒暄，先維持表面人設應對並引導進入商戰節奏。';
       mood = 'calm';
       trustDelta = 2;
     } else {
-      const rotPool = CASUAL_ROTATING_REPLIES[npcId] || CASUAL_ROTATING_REPLIES.board;
-      publicReply = pickVariant(rotPool, turnSeed);
-      privateThought = `第 ${act} 幕第 ${(npcMemory.history?.length || 0) / 2 + 1} 輪自由互動，持續依照我方性格觀察對方意圖並保留籌碼。`;
+      const rotPool = buildDynamicFallbackPools(npcId, act, player, snippet);
+      publicReply = pickFreshReply(rotPool, turnSeed, usedReplies);
+      privateThought = `第 ${act} 幕第 ${turnCount + 1} 輪自由互動（關鍵詞：${snippet || '無'}），依我方性格維持人設並保留籌碼。`;
       mood = (npcMemory.betrayalMeter || 0) >= 20 ? 'guarded' : 'neutral';
       trustDelta = 2;
     }

@@ -30,8 +30,16 @@ function checkMapConnectivity() {
       const nodeKey = `${node.c},${node.r}`;
       assert.ok(visited.has(nodeKey), `Act ${actNum} node ${node.id} at (${nodeKey}) is unreachable!`);
     }
+    for (const rm of act.rooms || []) {
+      assert.ok(rm.fpViews, `Act ${actNum} room ${rm.id} missing fpViews!`);
+      const dirs = ['east', 'south', 'west', 'north'];
+      for (const d of dirs) {
+        assert.ok(typeof rm.fpViews[d] === 'string' && rm.fpViews[d].startsWith('/assets/fp/'), `Act ${actNum} room ${rm.id} missing ${d} fpView!`);
+      }
+      assert.ok(new Set(dirs.map((d) => rm.fpViews[d])).size >= 2, `Act ${actNum} room ${rm.id} must have multi-angle fpViews!`);
+    }
   }
-  console.log('✅ BFS 地圖連通性驗證通過：1～3 幕所有起點、道具、寶箱、集氣光圈與隱藏彩蛋皆可抵達');
+  console.log('✅ BFS 地圖連通性與 1～3 幕 4 方位第一人稱實景圖驗證通過');
 }
 
 function connectWs() {
@@ -560,12 +568,21 @@ async function run() {
   );
   assert.equal(new Set(casualReplies).size, 5, 'All 5 NPCs must give distinct character-voiced replies even on off-topic text');
   const wozPriceReply = EVAL_OFFLINE_NPC({ npcId: 'woz', player: npcSamplePlayer, playerText: '麥金塔的定價是不是太貴了？', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: [] } });
-  assert.match(wozPriceReply.publicReply, /機殼|散熱|Apple II|主機板/);
+  assert.match(wozPriceReply.publicReply, /Apple III|Mac|Lisa|定價|9,995|機殼|散熱|Apple II/);
   const ivePriceReply = EVAL_OFFLINE_NPC({ npcId: 'ive', player: npcSamplePlayer, playerText: '麥金塔的定價跟產品策略這樣合理嗎？', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: [] } });
   assert.equal(ivePriceReply.chosenAction, 'boost_product_polish');
   const qAct1 = EVAL_OFFLINE_NPC({ npcId: 'board', player: npcSamplePlayer, playerText: '現在到底該怎麼辦比較好？', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: [] } }).publicReply;
   const qAct3 = EVAL_OFFLINE_NPC({ npcId: 'board', player: npcSamplePlayer, playerText: '現在到底該怎麼辦比較好？', roomContext: { act: 3, immunityActive: true }, npcMemory: { trust: 0, history: [] } }).publicReply;
   assert.notEqual(qAct1, qAct3, 'Act-aware guidance must adapt between Act 1 and Act 3');
+
+  const rand1 = EVAL_OFFLINE_NPC({ npcId: 'board', player: npcSamplePlayer, playerText: '今天晚餐要吃什麼好呢？', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: [] } });
+  const rand2 = EVAL_OFFLINE_NPC({ npcId: 'board', player: npcSamplePlayer, playerText: '請問附近哪裡有好吃的咖啡？', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: [{ from: 'npc', text: rand1.publicReply }] } });
+  assert.notEqual(rand1.publicReply, rand2.publicReply, 'Different custom free-text messages must NOT repeat the same static reply');
+
+  // 第 1 幕應鎖住第 2 幕才掛牌的 NeXT/Pixar 股票
+  const act1LockToastP = waitForMsg(pA, (m) => m.type === 'toast' && String(m.text || '').includes('第 2 幕'), 4000, 'Step14 Act1 NEXT_PIXAR gate toast');
+  pA.send(JSON.stringify({ type: 'player_stock_trade', ticker: 'NEXT_PIXAR', side: 'buy' }));
+  await act1LockToastP;
 
   // 完成第一幕投票切回可遊玩狀態以測試第一人稱轉向、突破訓練、股市與 NPC 對話
   const act1EndVoteP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.phase === 'act_complete', 4000, 'Step14 act1 close vote');
@@ -576,6 +593,11 @@ async function run() {
   const act2ReadyP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.act === 2 && m.state.phase === 'playing', 4000, 'Step14 enter act 2');
   scHost.send(JSON.stringify({ type: 'admin_action', action: 'next_act', skipIntro: true }));
   await act2ReadyP;
+
+  // 第 2 幕應正式解鎖 NEXT_PIXAR 交易
+  const act2BuyNextP = waitForMsg(pA, (m) => m.type === 'state' && (m.state.players?.find((pl) => pl.uid === pAJoined.uid)?.portfolio?.NEXT_PIXAR || 0) >= 1, 4000, 'Step14 Act2 NEXT_PIXAR unlock buy');
+  pA.send(JSON.stringify({ type: 'player_stock_trade', ticker: 'NEXT_PIXAR', side: 'buy' }));
+  await act2BuyNextP;
 
   // 測試雙版本切換 + 6:30 錄影配額目標
   const modeP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.gameMode === '15min' && m.state.directorStatus?.videoTargetSec === 390, 4000, 'Step14 15min mode');

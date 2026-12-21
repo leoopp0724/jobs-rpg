@@ -22,6 +22,9 @@ export class FirstPersonEngine {
     this.lastTurnSentAt = 0;
     this.currentTarget = null;
     this.showMiniMap = true;
+    this.lastSceneUrl = '';
+    this.prevSceneUrl = '';
+    this.sceneFade = 1;
 
     this.imgCache = new Map();
     this.dragState = null;
@@ -234,20 +237,38 @@ export class FirstPersonEngine {
 
     const actDef = ACTS[state.act || 1];
     const room = this.getCurrentRoom(actDef, this.visC, this.visR);
-    const sceneUrl = room?.fpScene || FP_SCENES.cupertino;
+    const normYaw = this.normalizeAngle(this.yaw);
+    const dirInfo = this.getCompassSector(normYaw);
+    const sceneUrl =
+      room?.fpViews?.[dirInfo.key] || room?.fpScene || FP_SCENES.cupertino;
+    if (sceneUrl !== this.lastSceneUrl) {
+      if (this.lastSceneUrl) this.prevSceneUrl = this.lastSceneUrl;
+      this.lastSceneUrl = sceneUrl;
+      this.sceneFade = this.prevSceneUrl ? 0.08 : 1;
+    }
+    this.sceneFade = Math.min(1, this.sceneFade + 0.14);
+
     const bgImg = this.getImg(sceneUrl);
+    const prevImg = this.prevSceneUrl && this.prevSceneUrl !== sceneUrl ? this.getImg(this.prevSceneUrl) : null;
     const now = Date.now();
     const bobY = Math.sin(this.stepPhase) * (stepDelta > 0.03 ? 4.5 : 1.0);
     const horizonY = H * 0.54 + bobY;
 
-    // 1. 畫出第一人稱眼平實景透視圖（隨玩家 yaw 水平環顧全景視差移動＋步進微幅景深呼吸感）
+    // 1. 畫出第一人稱多角度眼平實景透視圖（隨東南西北方向切換房間不同視角＋扇區內微幅視差＋轉頭淡入）
+    const relYaw = this.normalizeAngle(normYaw - dirInfo.centerRad); // -PI/4..PI/4
+    const drawW = W * 1.32;
+    const drawH = H * 1.12;
+    const offsetX = (W - drawW) / 2 - (relYaw / (Math.PI / 4)) * (drawW - W) * 0.36;
+    const offsetY = (H - drawH) / 2 + bobY * 0.7;
+
+    if (prevImg && this.sceneFade < 1) {
+      ctx.drawImage(prevImg, offsetX, offsetY, drawW, drawH);
+    }
     if (bgImg) {
-      const panRatio = (this.normalizeAngle(this.yaw) / Math.PI) * 0.5; // -0.5..0.5
-      const drawW = W * 1.38;
-      const drawH = H * 1.12;
-      const offsetX = (W - drawW) / 2 - panRatio * (drawW - W) * 0.85;
-      const offsetY = (H - drawH) / 2 + bobY * 0.7;
+      ctx.save();
+      ctx.globalAlpha = this.sceneFade;
       ctx.drawImage(bgImg, offsetX, offsetY, drawW, drawH);
+      ctx.restore();
     }
 
     // 柔和氛圍壓暗底部以突出透視地板與人物站立立體感
@@ -257,11 +278,42 @@ export class FirstPersonEngine {
     ctx.fillStyle = floorGrad;
     ctx.fillRect(0, horizonY - 20, W, H - horizonY + 20);
 
-    // 1b. 極細微透視走廊地面導引線（強化前進步伐與距離空間感）
+    // 1b. 若眼前 1～3 格內正對未解鎖的門閘或封鎖牆，顯示立體門鎖警示線
+    const aheadC = Math.round(me.c + Math.cos(normYaw) * 1.5);
+    const aheadR = Math.round(me.r + Math.sin(normYaw) * 1.5);
+    const unlockedSet = new Set(state.unlockedGates || []);
+    let aheadLockedGate = false;
+    for (const [gid, cells] of Object.entries(actDef?.walkableDef?.gates || {})) {
+      if (!unlockedSet.has(gid) && (cells.has(`${aheadC},${aheadR}`) || cells.has(`${Math.round(me.c + Math.cos(normYaw))},${Math.round(me.r + Math.sin(normYaw))}`))) {
+        aheadLockedGate = true;
+        break;
+      }
+    }
+    if (aheadLockedGate) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(217, 84, 70, 0.16)';
+      ctx.fillRect(W * 0.28, H * 0.24, W * 0.44, H * 0.42);
+      ctx.strokeStyle = 'rgba(217, 84, 70, 0.72)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([8, 6]);
+      ctx.strokeRect(W * 0.28, H * 0.24, W * 0.44, H * 0.42);
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(32, 35, 38, 0.88)';
+      this.roundRect(ctx, W / 2 - 110, H * 0.25, 220, 28, 14);
+      ctx.fill();
+      ctx.fillStyle = '#FFE3DD';
+      ctx.font = '800 12px "Noto Sans TC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🔒 前方通道鎖定中（需解開本區主線）', W / 2, H * 0.25 + 14);
+      ctx.restore();
+    }
+
+    // 1c. 極細微透視走廊地面導引線（強化前進步伐與距離空間感）
     ctx.save();
     ctx.strokeStyle = 'rgba(255, 248, 232, 0.16)';
     ctx.lineWidth = 1;
-    const vpX = W / 2 - (this.normalizeAngle(this.yaw) % 0.6) * 140;
+    const vpX = W / 2 - relYaw * 160;
     for (let i = -5; i <= 5; i++) {
       ctx.beginPath();
       ctx.moveTo(vpX + i * 26, horizonY + 6);
@@ -419,15 +471,16 @@ export class FirstPersonEngine {
 
     // 3. 左上第一人稱當前空間與方向指示徽章
     ctx.save();
+    const badgeLabel = `👁 ${room?.label || actDef?.title || '園區'} · ${dirInfo.label}（可滑動轉頭換角）`;
+    ctx.font = '800 12px "Noto Sans TC", sans-serif';
+    const bw = Math.min(W - 154, ctx.measureText(badgeLabel).width + 20);
     ctx.fillStyle = 'rgba(24, 26, 32, 0.82)';
-    this.roundRect(ctx, 12, 10, 262, 34, 10);
+    this.roundRect(ctx, 12, 10, bw, 34, 10);
     ctx.fill();
     ctx.fillStyle = '#F4C84C';
-    ctx.font = '800 12px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    const compass = this.getCompassLabel(this.yaw);
-    ctx.fillText(`👁 ${room?.label || actDef?.title || '園區'} · ${compass}`, 22, 27);
+    ctx.fillText(badgeLabel, 22, 27, bw - 18);
     ctx.restore();
 
     // 4. 右上 Google Maps 迷你方向雷達小地圖
@@ -470,12 +523,16 @@ export class FirstPersonEngine {
     ctx.restore();
   }
 
-  getCompassLabel(yaw) {
+  getCompassSector(yaw) {
     const deg = ((Math.round((yaw * 180) / Math.PI) % 360) + 360) % 360;
-    if (deg >= 315 || deg < 45) return '面東 E';
-    if (deg >= 45 && deg < 135) return '面南 S';
-    if (deg >= 135 && deg < 225) return '面西 W';
-    return '面北 N';
+    if (deg >= 315 || deg < 45) return { key: 'east', label: '面東 E', centerRad: 0 };
+    if (deg >= 45 && deg < 135) return { key: 'south', label: '面南 S', centerRad: Math.PI / 2 };
+    if (deg >= 135 && deg < 225) return { key: 'west', label: '面西 W', centerRad: Math.PI };
+    return { key: 'north', label: '面北 N', centerRad: -Math.PI / 2 };
+  }
+
+  getCompassLabel(yaw) {
+    return this.getCompassSector(yaw).label;
   }
 
   drawFloatingTag(ctx, x, y, text, borderColor, scale) {

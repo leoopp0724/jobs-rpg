@@ -1,5 +1,6 @@
 // V4 手機端整合模組：Minecraft 操控首人稱切換、NPC AI 雙軌心理戰、企業私訊+📍傳定位、層數疊加槓桿突破、簡明股市與法規合作、leoopp 開發者面板
 import {
+  ACTS,
   ROLES,
   ITEMS,
   LEVERAGE_TIERS,
@@ -7,7 +8,7 @@ import {
   CORPORATE_LAWS,
   AUTHORITIES,
   NPC_PUBLIC_CAST,
-  NPC_QUICK_OPTIONS,
+  getNpcQuickPrompts,
 } from './game-data.js';
 import { FirstPersonEngine } from './mobile-fp.js';
 
@@ -44,6 +45,29 @@ export function initMobileV4(ctxHooks) {
     });
   }
 
+  function showStoryGuideModal(state, me) {
+    const badgeEl = document.getElementById('storyBadge');
+    const titleEl = document.getElementById('storyTitle');
+    const bodyEl = document.getElementById('storyBody');
+    const spBox = document.getElementById('storySpeakerBox');
+    const modal = document.getElementById('storyModal');
+    if (!modal || !titleEl || !bodyEl) return;
+    if (spBox) spBox.classList.add('hidden');
+    if (badgeEl) badgeEl.textContent = '📖 賈伯斯互動 RPG｜劇情與玩法說明';
+    titleEl.textContent = me?.isDev
+      ? '全部功能如何串接劇情？（含 leoopp 測試帳號說明）'
+      : '全部功能如何串接主線劇情？';
+    bodyEl.textContent =
+      '【核心流程】全班分成硬體／設計／商策／治理四個部門，走過 1976車庫 ➔ 1986流亡與微軟談判 ➔ 2007iPhone與創新悖論審判！\n\n' +
+      '1. 地圖與第一人稱探索：滑動上方畫面可環顧同一個房間的東南西北「不同角度插畫」，跟著下方導航撿道具、答寶箱、站光圈集氣就能解開大門。\n' +
+      '2. 🗣️ NPC 談判：Woz、Sculley、Rock、Gates、Ive 各自握有籌碼與「隱藏陰暗面」。跟 Woz／Ive 談妥能補強技術壁壘與下場 Boss 戰火力；跟 Sculley 鬧翻則會讓董事會帶上更厚的防禦盾，誰撒謊將於結局黑箱大公開！\n' +
+      '3. 📈 槓桿、股市與協作：提升「商業槓桿」直接放大 Boss 談判說服倍率；買 AAPL 股票能增加董事話語權且隨主線破關飆漲；第 2 幕解鎖 NeXT/Pixar 股；抓出套內線買股者能削弱對手防線。\n' +
+      (me?.isDev
+        ? '\n【🛠️ 你目前是測試帳號 (leoopp)】你的主線劇情和一般同學「完全相同」，只差在起始多給 $120M 本金、看得見所有職能支線，以及多了跳幕與改數值測試鈕；想照正常劇情體驗，跟著最上方任務導航走即可！'
+        : '');
+    modal.classList.remove('hidden');
+  }
+
   // 在手機主控區最上方掛載【Minecraft 第一人稱視窗 ＋ 操控鍵】及【V4 企業功能分頁】
   function ensureV4Dom() {
     const playSec = document.getElementById('playSection');
@@ -56,7 +80,7 @@ export function initMobileV4(ctxHooks) {
     fpSec.className = 'card fp-viewport-section';
     fpSec.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
-        <div style="font-size:0.78rem; font-weight:800; color:var(--ink);">👁 第一人稱實景視角 <span style="font-weight:500; color:var(--ink-muted);">（滑動畫面轉頭 · 左鍵走位）</span></div>
+        <div style="font-size:0.78rem; font-weight:800; color:var(--ink);">👁 第一人稱實景 <span style="font-weight:500; color:var(--ink-muted);">（滑動／按↺↻可換房間4種角度）</span></div>
         <button id="btnToggleFogView" type="button" class="btn btn-sm" style="padding:3px 9px; font-size:0.7rem;">🗺 切換 5×5 平面圖</button>
       </div>
       <div class="fp-stage-wrap" id="fpStageWrap">
@@ -87,11 +111,12 @@ export function initMobileV4(ctxHooks) {
       playSec.prepend(fpSec);
     }
 
-    // 2. V4 個人商業資產狀態列 + 分頁功能區（NPC 博弈 / 訊息傳定位 / 突破股市合作 / leoopp 測試）
+    // 2. V4 本幕劇情串聯簡報 + 資產狀態列 + 分頁功能區
     const deck = document.createElement('div');
     deck.id = 'v4MobileDeck';
     deck.className = 'card v4-deck';
     deck.innerHTML = `
+      <div id="v4StoryBrief" style="background:#FFF8EA; border:1px solid rgba(244,119,66,0.35); border-radius:10px; padding:7px 10px; margin-bottom:7px; font-size:0.72rem; line-height:1.4;"></div>
       <div id="v4CorpHud" class="v4-corp-hud"></div>
       <div class="v4-tabs" id="v4TabsBar">
         <button type="button" class="v4-tab-btn is-active" data-v4tab="npc">🗣️ NPC博弈</button>
@@ -132,7 +157,7 @@ export function initMobileV4(ctxHooks) {
         switchTab('npc');
         renderV4Panels(true);
         getClient()?.send({ type: 'player_interact' });
-        showToast(`已對準【${NPC_PUBLIC_CAST[npcId]?.name || npcId}】，下方可直接選項或自己打字對話！`, 'good');
+        showToast(`已對準【${NPC_PUBLIC_CAST[npcId]?.name || npcId}】，下方可直接輸入任何話或挑問題試探！`, 'good');
       },
     });
 
@@ -175,10 +200,13 @@ export function initMobileV4(ctxHooks) {
     document.getElementById('btnMcTurnLeft')?.addEventListener('click', () => fpEngine?.turnBy(-Math.PI / 4));
     document.getElementById('btnMcTurnRight')?.addEventListener('click', () => fpEngine?.turnBy(Math.PI / 4));
     document.getElementById('btnMcQuickPin')?.addEventListener('click', () => {
-      getClient()?.send({ type: 'player_send_dm', toUid: selectedDmTarget || 'all', shareLocation: true });
+      const st = getState();
+      const me = st?.players?.find((p) => p.uid === getMyUid());
+      const itemTxt = me?.holdingItem && ITEMS[me.holdingItem] ? `我手上有【${ITEMS[me.holdingItem].name}】，快來組裝檯會合！` : '';
+      getClient()?.send({ type: 'player_send_dm', toUid: selectedDmTarget || 'all', text: itemTxt, shareLocation: true });
       switchTab('msg');
       renderV4Panels(true);
-      showToast('📍 已將你目前衛星位置分享至企業訊息！', 'good');
+      showToast('📍 已將你目前衛星位置與主線會合座標分享給隊友！', 'good');
     });
 
     document.getElementById('btnToggleFogView')?.addEventListener('click', () => {
@@ -252,16 +280,20 @@ export function initMobileV4(ctxHooks) {
     const el = document.getElementById('v4PanelNpc');
     if (!el || !me) return;
 
+    const act = state.act || 1;
     const npc = NPC_PUBLIC_CAST[selectedNpcId] || NPC_PUBLIC_CAST.board;
     const chatList = npcChatsLocal[npc.id] || [];
 
     const npcBtns = Object.values(NPC_PUBLIC_CAST)
-      .map((n) => `
-        <button type="button" class="v4-chip ${n.id === npc.id ? 'is-selected' : ''}" data-npc-pick="${n.id}">
+      .map((n) => {
+        const isHot = Array.isArray(n.actFocus) && n.actFocus.includes(act);
+        return `
+        <button type="button" class="v4-chip ${n.id === npc.id ? 'is-selected' : ''}" data-npc-pick="${n.id}" style="${isHot ? 'border-color:#F47742;' : ''}">
           <img src="${escapeHtml(n.chibiUrl)}" alt="" style="width:18px; height:18px; border-radius:50%;" />
-          ${escapeHtml(n.name.split('（')[0])}
+          ${isHot ? '🔥' : ''}${escapeHtml(n.name.split('（')[0])}
         </button>
-      `)
+      `;
+      })
       .join('');
 
     const historyHtml = chatList.length
@@ -274,11 +306,14 @@ export function initMobileV4(ctxHooks) {
             </div>
           `)
           .join('')
-      : `<div style="font-size:0.74rem; color:var(--ink-muted); padding:8px;">尚未與 ${escapeHtml(npc.name)} 對話。試著點選項或自己輸入條件測試他的底線與立場！</div>`;
+      : `<div style="font-size:0.74rem; color:var(--ink-muted); padding:8px;">尚未與 ${escapeHtml(npc.name)} 對話。試著自己輸入任何條件／問題，或點下方第 ${act} 幕情境提問來套出他的真實底牌！</div>`;
 
-    const optsHtml = NPC_QUICK_OPTIONS.map(
-      (o) => `<button type="button" class="v4-opt-btn" data-npc-opt="${o.id}">${escapeHtml(o.label)}</button>`
-    ).join('');
+    const quickPrompts = getNpcQuickPrompts(npc.id, act);
+    const optsHtml = quickPrompts
+      .map(
+        (o) => `<button type="button" class="v4-opt-btn" data-npc-opt="${escapeHtml(o.id)}" data-prompt-text="${escapeHtml(o.text)}">${escapeHtml(o.label)}</button>`
+      )
+      .join('');
 
     el.innerHTML = `
       <div class="v4-chip-row">${npcBtns}</div>
@@ -286,15 +321,16 @@ export function initMobileV4(ctxHooks) {
         <img src="${escapeHtml(npc.portraitUrl)}" alt="" style="width:42px; height:42px; border-radius:10px; border:1.5px solid var(--ink); object-fit:cover;" />
         <div>
           <div style="font-weight:800; font-size:0.84rem;">${escapeHtml(npc.name)} <span style="font-size:0.7rem; color:var(--ink-muted);">· ${escapeHtml(npc.roleTitle)}</span></div>
-          <div style="font-size:0.71rem; color:var(--ink-muted);">${escapeHtml(npc.publicBio)}（⚠ 注意：對方可能依性格撒謊或暗算）</div>
+          <div style="font-size:0.71rem; color:var(--ink-muted);">${escapeHtml(npc.publicBio)}（⚡對話成果會直接增減下場 Boss 戰護盾／技術火力！）</div>
         </div>
       </div>
       <div class="v4-npc-log" id="v4NpcLogBox">${historyHtml}</div>
-      <div class="v4-npc-opts">${optsHtml}</div>
       <div style="display:flex; gap:6px; margin-top:6px;">
-        <input id="inNpcFreeText" class="v4-input" maxlength="160" placeholder="自己寫任何對話／談判條件試探對方…" />
+        <input id="inNpcFreeText" class="v4-input" maxlength="160" placeholder="自由輸入任何話：問產品、試探暗算、談分潤條件…" />
         <button id="btnSendNpcFree" type="button" class="btn btn-sm btn-primary">送出</button>
       </div>
+      <div style="font-size:0.66rem; color:var(--ink-muted); margin-top:6px;">💡 第 ${act} 幕推薦切入話題（可不限選項自由發言）：</div>
+      <div class="v4-npc-opts">${optsHtml}</div>
     `;
 
     const logBox = document.getElementById('v4NpcLogBox');
@@ -308,7 +344,12 @@ export function initMobileV4(ctxHooks) {
     });
     el.querySelectorAll('button[data-npc-opt]').forEach((b) => {
       b.addEventListener('click', () => {
-        getClient()?.send({ type: 'player_npc_talk', npcId: selectedNpcId, optionId: b.dataset.npcOpt });
+        getClient()?.send({
+          type: 'player_npc_talk',
+          npcId: selectedNpcId,
+          optionId: b.dataset.npcOpt,
+          text: b.dataset.promptText || '',
+        });
       });
     });
     const sendFree = () => {
@@ -419,16 +460,22 @@ export function initMobileV4(ctxHooks) {
         const st = state.stocks?.[s.id] || { price: s.basePrice, deltaPct: 0 };
         const owned = me.portfolio?.[s.id] || 0;
         const dColor = st.deltaPct >= 0 ? '#2E7D5B' : '#D95446';
+        const lockedByAct = (state.act || 1) < (s.unlockAct || 1) && !me.isDev;
         return `
           <div class="v4-stock-row">
-            <div>
+            <div style="flex:1; padding-right:6px;">
               <strong>${escapeHtml(s.id)}</strong> <span style="font-size:0.7rem; color:var(--ink-muted);">持股 ${owned}</span>
-              <div style="font-size:0.68rem; color:var(--ink-muted);">${escapeHtml(s.name)}</div>
+              <div style="font-size:0.68rem; color:var(--ink);">${escapeHtml(s.name)}</div>
+              <div style="font-size:0.63rem; color:var(--ink-muted);">${escapeHtml(s.desc || '')}</div>
             </div>
-            <div style="display:flex; align-items:center; gap:5px;">
-              <strong class="mono" style="color:${dColor}; font-size:0.8rem;">$${st.price}</strong>
-              <button type="button" class="btn btn-sm btn-primary" style="padding:3px 8px;" data-stock="${s.id}" data-side="buy">買</button>
-              <button type="button" class="btn btn-sm" style="padding:3px 8px;" data-stock="${s.id}" data-side="sell">賣</button>
+            <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
+              ${
+                lockedByAct
+                  ? `<span style="font-size:0.68rem; background:rgba(28,31,38,0.08); padding:3px 7px; border-radius:6px; font-weight:700;">⏳ 第${s.unlockAct}幕解鎖</span>`
+                  : `<strong class="mono" style="color:${dColor}; font-size:0.8rem;">$${st.price}</strong>
+                     <button type="button" class="btn btn-sm btn-primary" style="padding:3px 8px;" data-stock="${s.id}" data-side="buy">買</button>
+                     <button type="button" class="btn btn-sm" style="padding:3px 8px;" data-stock="${s.id}" data-side="sell">賣</button>`
+              }
             </div>
           </div>
         `;
@@ -455,6 +502,7 @@ export function initMobileV4(ctxHooks) {
           <strong>⚡ 商業槓桿質變訓練</strong>
           <span class="mono" style="font-size:0.74rem; color:#F47742;">目前 ${me.valuationMult}x (Lv.${curLv})</span>
         </div>
+        <div style="font-size:0.66rem; color:var(--ink-muted); margin-top:2px;">💡 槓桿倍率會直接放大每幕 Boss 戰的團隊說服火力與產品極致度！</div>
         ${
           nextTier
             ? `<div style="font-size:0.72rem; margin:4px 0;">
@@ -471,14 +519,16 @@ export function initMobileV4(ctxHooks) {
 
       <div class="v4-subbox" style="margin-top:8px;">
         <div style="display:flex; justify-content:space-between;">
-          <strong>💹 簡明 3 檔股市</strong>
+          <strong>💹 劇情連動股市（AAPL / NeXT / Wintel）</strong>
           <span style="font-size:0.68rem; color:${me.auditRisk >= 2 ? '#D95446' : 'var(--ink-muted)'};">合規風險值：${me.auditRisk || 0}</span>
         </div>
+        <div style="font-size:0.66rem; color:var(--ink-muted); margin:2px 0 4px;">💡 股價隨主線破關漲跌；買 AAPL 加董事股權話語權，第 2 幕解鎖 NeXT/Pixar！</div>
         ${stockRows}
       </div>
 
       <div class="v4-subbox" style="margin-top:8px;">
         <strong>🤝 股東協作 ／ ⚖️ SEC 違法舉報</strong>
+        <div style="font-size:0.66rem; color:var(--ink-muted); margin:2px 0;">💡 董事聯手注資可疊加 Boss 戰全隊傷害；抓出套內線炒股者直接削弱對手防盾！</div>
         <select id="selCoopTarget" class="v4-input" style="margin:5px 0;">${peerOpts || '<option value="">尚無其他股東</option>'}</select>
         <div style="display:flex; gap:5px; flex-wrap:wrap;">
           <button type="button" class="btn btn-sm btn-sage" data-coop="fund_cash">💵 注資 $10M</button>
@@ -552,7 +602,11 @@ export function initMobileV4(ctxHooks) {
 
     el.innerHTML = `
       <div class="v4-subbox" style="background:#1E222A; color:#F6F1E7;">
-        <div style="font-weight:800; color:#F4C84C; margin-bottom:6px;">🛠️ leoopp 測試員權限（無視多人限制）</div>
+        <div style="font-weight:800; color:#F4C84C; margin-bottom:4px;">🛠️ leoopp 測試員權限（無視多人限制）</div>
+        <div style="font-size:0.68rem; color:#B9C4D6; line-height:1.45; margin-bottom:6px;">
+          你的主線劇情、Boss 談判與 NPC 性格跟一般同學「完全相同」，只是起始多給 $120M、看得見所有部門支線與下方強制跳關工具。
+        </div>
+        <button id="btnDevStoryGuide" type="button" class="btn btn-sm btn-primary" style="width:100%; margin-bottom:8px;">📖 查看劇情與所有系統串聯總覽</button>
         <div style="font-size:0.72rem; margin-bottom:4px;">切換任意職能（可查看該職能隱藏支線）：</div>
         <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:8px;">${roleBtns}</div>
 
@@ -625,8 +679,34 @@ export function initMobileV4(ctxHooks) {
       const authId = document.getElementById('selDevAuth')?.value;
       getClient()?.send({ type: 'dev_command', cmd: 'grant_authority', authId });
     });
+    document.getElementById('btnDevStoryGuide')?.addEventListener('click', () => {
+      showStoryGuideModal(getState(), me);
+    });
     document.getElementById('btnDevRefreshSecrets')?.addEventListener('click', () => {
       getClient()?.send({ type: 'dev_command', cmd: 'peek_secrets' });
+    });
+  }
+
+  function renderStoryBrief(state, me) {
+    const briefEl = document.getElementById('v4StoryBrief');
+    if (!briefEl || !state || !me) return;
+    const act = state.act || 1;
+    const actStoryMap = {
+      1: '🎬 第1幕《車庫與逐出》：蒐集零件拼裝 Apple I/II、說服 Woz／Sculley，並用槓桿與 AAPL 持股備戰董事會攤牌。',
+      2: '🎬 第2幕《流亡 NeXT／Pixar》：解鎖 NeXT/Pixar 股市、破解皮克斯與 1997 微軟謎題，談妥 Gates 後回歸蘋果！',
+      3: '🎬 第3幕《王者歸來》：靠技術壁壘與董事聯手抵禦畫大餅反噬，完成 iPod→iPhone→App Store 迎接終極審判！',
+    };
+    const devNote = me.isDev ? '<span style="color:#B45309; font-weight:800;">（🛠️ leoopp 與學生同一劇本）</span>' : '';
+    briefEl.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+        <div>
+          <strong>📌 主線串聯提示${devNote}：</strong>${escapeHtml(actStoryMap[act] || actStoryMap[1])}
+        </div>
+        <button id="btnV4StoryGuide" type="button" class="btn btn-sm" style="padding:3px 8px; font-size:0.68rem; flex-shrink:0; border:1px solid var(--ink);">❓ 玩法</button>
+      </div>
+    `;
+    document.getElementById('btnV4StoryGuide')?.addEventListener('click', () => {
+      showStoryGuideModal(getState(), me);
     });
   }
 
@@ -639,6 +719,7 @@ export function initMobileV4(ctxHooks) {
     document.getElementById('fogCard')?.classList.toggle('v4-hidden-classic', !useClassicGrid);
     document.getElementById('exploreControls')?.classList.toggle('v4-hidden-classic', !useClassicGrid);
     fpEngine?.syncFromMe(me);
+    renderStoryBrief(state, me);
     renderCorpHud(state, me);
 
     const deckEl = document.getElementById('v4MobileDeck');
