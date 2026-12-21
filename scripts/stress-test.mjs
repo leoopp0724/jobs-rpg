@@ -545,13 +545,27 @@ async function run() {
   await postBattleVoteP;
   console.log('✅ 手機舞台動作、主持人改職、談判 BOSS 對戰與背包戰術道具實戰驗證通過');
 
-  // 14. 驗證 V4 企業模擬與測試權限：leoopp 登入、層數疊加機率曲線、雙極悖論、GPS 定位、AI NPC 不洩漏陰暗面、雙版本切換與結局黑箱解密
+  // 14. 驗證 V4 企業模擬與測試權限：leoopp 登入、層數疊加機率曲線、雙極悖論、GPS 定位、免金鑰 AI NPC 多議題分流與不洩漏陰暗面、雙版本切換與結局黑箱解密
   const { LEVERAGE_TIERS: GD_TIERS, evaluateDualImpactParadox: GD_DUAL } = await import('../public/js/game-data.js');
+  const { fallbackEvaluateNpcTurn: EVAL_OFFLINE_NPC } = await import('../server/npc-ai.js');
   assert.equal(GD_TIERS[1].ratePct, 90);
   assert.equal(GD_TIERS[10].ratePct, 10);
   assert.ok(GD_TIERS[1].ratePct > GD_TIERS[5].ratePct && GD_TIERS[5].ratePct > GD_TIERS[10].ratePct);
   assert.equal(GD_DUAL(100, 18).skipNegative, true);
   assert.equal(GD_DUAL(15, 95).skipPositive, true);
+
+  const npcSamplePlayer = { roleName: '硬體工程師', name: '驗收員', valuationMult: 1.5, techMoat: 2, boardEquity: 10, cash: 25, auditRisk: 0 };
+  const casualReplies = ['woz', 'board', 'rock', 'gates', 'ive'].map((id) =>
+    EVAL_OFFLINE_NPC({ npcId: id, player: npcSamplePlayer, playerText: '今天天氣真的蠻不錯的', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, suspicion: 0, betrayalMeter: 0, history: [] } }).publicReply
+  );
+  assert.equal(new Set(casualReplies).size, 5, 'All 5 NPCs must give distinct character-voiced replies even on off-topic text');
+  const wozPriceReply = EVAL_OFFLINE_NPC({ npcId: 'woz', player: npcSamplePlayer, playerText: '麥金塔的定價是不是太貴了？', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: [] } });
+  assert.match(wozPriceReply.publicReply, /機殼|散熱|Apple II|主機板/);
+  const ivePriceReply = EVAL_OFFLINE_NPC({ npcId: 'ive', player: npcSamplePlayer, playerText: '麥金塔的定價跟產品策略這樣合理嗎？', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: [] } });
+  assert.equal(ivePriceReply.chosenAction, 'boost_product_polish');
+  const qAct1 = EVAL_OFFLINE_NPC({ npcId: 'board', player: npcSamplePlayer, playerText: '現在到底該怎麼辦比較好？', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: [] } }).publicReply;
+  const qAct3 = EVAL_OFFLINE_NPC({ npcId: 'board', player: npcSamplePlayer, playerText: '現在到底該怎麼辦比較好？', roomContext: { act: 3, immunityActive: true }, npcMemory: { trust: 0, history: [] } }).publicReply;
+  assert.notEqual(qAct1, qAct3, 'Act-aware guidance must adapt between Act 1 and Act 3');
 
   // 完成第一幕投票切回可遊玩狀態以測試第一人稱轉向、突破訓練、股市與 NPC 對話
   const act1EndVoteP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.phase === 'act_complete', 4000, 'Step14 act1 close vote');

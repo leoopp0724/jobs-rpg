@@ -3295,6 +3295,7 @@ wss.on('connection', (ws) => {
         playerText: finalInput,
         optionId: optObj?.id || null,
         roomContext: {
+          act: room.act || 1,
           elapsedSec,
           gameMode: room.gameMode,
           immunityActive: Boolean(room.immunityActive && !room.miracleTriggered),
