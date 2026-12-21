@@ -731,12 +731,14 @@ export class StageRenderer {
     ctx.rect(0, 54, W, H - 100);
     ctx.clip();
     if (bgImg?.complete && bgImg.naturalWidth > 0) {
-      ctx.globalAlpha = 0.22;
+      ctx.globalAlpha = 0.90;
       ctx.drawImage(bgImg, 0, 54, W, H - 100);
       ctx.globalAlpha = 1;
+      ctx.fillStyle = 'rgba(246, 241, 231, 0.08)';
+      ctx.fillRect(0, 54, W, H - 100);
     }
 
-    // 畫出可通行走廊底色
+    // 畫出可通行走廊光徑（通透不遮擋衛星圖）
     const unlocked = new Set(this.state.unlockedGates || []);
     const sealedSet = new Set(this.state.sealedZones || []);
     const walkSet = new Set(actDef.walkableDef?.base || []);
@@ -745,35 +747,35 @@ export class StageRenderer {
         for (const k of cells) walkSet.add(k);
       }
     }
-    ctx.fillStyle = '#EAE2D3';
+    ctx.fillStyle = 'rgba(255, 250, 236, 0.14)';
     for (const key of walkSet) {
       const [c, r] = key.split(',').map(Number);
-      const x = GRID.OX + c * GRID.CELL;
-      const y = GRID.OY + r * GRID.CELL;
-      ctx.fillRect(x, y, GRID.CELL, GRID.CELL);
+      const x = GRID.OX + c * GRID.CELL + 3;
+      const y = GRID.OY + r * GRID.CELL + 3;
+      roundRect(ctx, x, y, GRID.CELL - 6, GRID.CELL - 6, 8);
+      ctx.fill();
     }
 
-    // 畫出各房間地板色塊與建築實線牆框
+    // 畫出各領地半透明染色與 MMORPG 地標邊線（不覆蓋底圖景色）
     for (const rm of actDef.rooms || []) {
       const [c1, r1, c2, r2] = rm.rect;
       const rx = GRID.OX + c1 * GRID.CELL;
       const ry = GRID.OY + r1 * GRID.CELL;
       const rw = (c2 - c1 + 1) * GRID.CELL;
       const rh = (r2 - r1 + 1) * GRID.CELL;
+      ctx.save();
+      ctx.globalAlpha = 0.17;
       ctx.fillStyle = rm.tone || '#F2EBDD';
-      roundRect(ctx, rx, ry, rw, rh, 6);
+      roundRect(ctx, rx, ry, rw, rh, 12);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(32, 35, 38, 0.72)';
-      ctx.lineWidth = 2.5;
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(244, 200, 76, 0.45)';
+      ctx.lineWidth = 4;
+      roundRect(ctx, rx, ry, rw, rh, 12);
       ctx.stroke();
-    }
-
-    // 格線細節
-    ctx.strokeStyle = 'rgba(32, 35, 38, 0.08)';
-    ctx.lineWidth = 1;
-    for (const key of walkSet) {
-      const [c, r] = key.split(',').map(Number);
-      ctx.strokeRect(GRID.OX + c * GRID.CELL, GRID.OY + r * GRID.CELL, GRID.CELL, GRID.CELL);
+      ctx.strokeStyle = 'rgba(32, 35, 38, 0.56)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
     }
 
     // 不可逆封鎖房間（鋼鐵斜紋捲門＋🔒 提示）
@@ -2162,73 +2164,46 @@ export class StageRenderer {
     const step = cs?.step;
     if (!cs || !step) return;
 
-    // 1. 全螢幕場景底圖（電影漸層壓暗襯托立繪）
-    const bg = this.getFrameImg(cs.sceneUrl);
+    const topBarH = 54;
+    const botBandTop = H - 178; // 542px，預留電影寬銀幕底部字幕帶
+    const filmMidH = botBandTop - topBarH;
+    const stepDuration = Math.max(4000, Number(step.durationMs || cs.autoAdvanceMs || 5600));
+    const panT = Math.min(1, Math.max(0, (now - (cs.stepStartedAt || now)) / stepDuration));
+    const panDir = (cs.stepIdx || 0) % 2 === 0 ? 1 : -1;
+
+    // 1. 紀錄片動態運鏡底圖（隨段落切換場景＋Ken Burns 緩慢推拉平移）
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, topBarH, W, filmMidH);
+    ctx.clip();
+    const bg = this.getFrameImg(step.sceneUrl || cs.sceneUrl);
     if (bg) {
-      const scale = Math.max(W / bg.width, H / bg.height);
-      const dw = bg.width * scale;
-      const dh = bg.height * scale;
-      ctx.drawImage(bg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      const baseScale = Math.max(W / bg.width, filmMidH / bg.height);
+      const zoom = 1.0 + 0.085 * panT;
+      const dw = bg.width * baseScale * zoom;
+      const dh = bg.height * baseScale * zoom;
+      const panX = panDir * (panT - 0.5) * 44;
+      const panY = (0.5 - panT) * 16;
+      ctx.drawImage(bg, (W - dw) / 2 + panX, topBarH + (filmMidH - dh) / 2 + panY, dw, dh);
     } else {
-      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      const grad = ctx.createLinearGradient(0, topBarH, 0, botBandTop);
       grad.addColorStop(0, '#1B2230');
       grad.addColorStop(1, '#0E121B');
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
+      ctx.fillRect(0, topBarH, W, filmMidH);
     }
-    const vig = ctx.createLinearGradient(0, 0, 0, H);
-    vig.addColorStop(0, 'rgba(12, 15, 22, 0.56)');
-    vig.addColorStop(0.45, 'rgba(12, 15, 22, 0.18)');
-    vig.addColorStop(0.75, 'rgba(10, 12, 18, 0.65)');
-    vig.addColorStop(1, 'rgba(8, 10, 15, 0.92)');
+    const vig = ctx.createLinearGradient(0, topBarH, 0, botBandTop);
+    vig.addColorStop(0, 'rgba(8, 10, 15, 0.42)');
+    vig.addColorStop(0.5, 'rgba(8, 10, 15, 0.14)');
+    vig.addColorStop(1, 'rgba(8, 10, 15, 0.72)');
     ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(0, topBarH, W, filmMidH);
 
-    // 2. 頂部劇場 HUD（無干擾極簡條）
-    ctx.fillStyle = 'rgba(15, 18, 25, 0.84)';
-    ctx.fillRect(0, 0, W, 52);
-
-    const badgeTxt = cs.badge || `ACT ${this.state.act} 劇情演出`;
-    ctx.font = '800 13.5px "Noto Sans TC", sans-serif';
-    const badgeW = Math.min(340, Math.max(210, ctx.measureText(badgeTxt).width + 32));
-    ctx.fillStyle = '#F4C84C';
-    roundRect(ctx, 20, 10, badgeW, 32, 16);
-    ctx.fill();
-    ctx.fillStyle = '#202326';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(badgeTxt, 20 + badgeW / 2, 26.5);
-
-    const stepX = 20 + badgeW + 10;
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    roundRect(ctx, stepX, 11, 104, 30, 15);
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 13px "JetBrains Mono", monospace';
-    ctx.fillText(`對白 ${cs.stepIdx + 1}/${cs.totalSteps}`, stepX + 52, 26.5);
-
-    this.drawTopBarCompactChips(ctx, stepX + 114, 9);
-
+    // 2. 紀錄片歷史人物疊影（自然裁切在寬銀幕電影畫面框內）
     const resolved = cs.resolvedChoice;
-    const isPromptPending = Boolean(step.promptRole && step.choices?.length && !resolved);
-    const secLeft = Math.max(1, Math.ceil(((cs.autoAdvanceAt || now + 5000) - now) / 1000));
-    const rightTxt = isPromptPending
-      ? `⚡ 等待【${ROLES[step.promptRole]?.name || step.promptRole}】手機決定！`
-      : resolved
-      ? `✅ 已定案｜${secLeft}s 後續演`
-      : `⏳ ${secLeft}s 自動下一句`;
-    ctx.fillStyle = isPromptPending ? '#D95446' : resolved ? '#3E7B5E' : 'rgba(255,255,255,0.14)';
-    roundRect(ctx, W - 310, 10, 290, 32, 16);
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.textAlign = 'center';
-    ctx.font = '700 13.5px "Noto Sans TC", sans-serif';
-    ctx.fillText(rightTxt, W - 165, 26.5);
-
-    // 3. 多人半身立繪區（左 / 中 / 右站位，說話者高亮聚光、旁聽者微暗退後）
     const activeSpeakerId = resolved?.replySpeaker || step.speaker;
     const cast = Array.isArray(step.cast) && step.cast.length > 0 ? step.cast : [activeSpeakerId];
-    const slotXs = cast.length === 1 ? [640] : cast.length === 2 ? [340, 940] : [245, 640, 1035];
+    const slotXs = cast.length === 1 ? [860] : cast.length === 2 ? [300, 960] : [230, 640, 1045];
     const entries = cast.map((cid, idx) => {
       const posSpeaker =
         (cast.length === 2 && ((step.activePos === 'left' && idx === 0) || (step.activePos === 'right' && idx === 1))) ||
@@ -2237,50 +2212,49 @@ export class StageRenderer {
             (step.activePos === 'center' && idx === 1) ||
             (step.activePos === 'right' && idx === 2)));
       const isActive = cid === activeSpeakerId || (!resolved && posSpeaker && cid === step.speaker);
-      return { cid, idx, cx: slotXs[idx] || 640, isActive };
+      return { cid, idx, cx: slotXs[idx] || 860, isActive };
     });
-    // 先畫退後旁聽者，最後畫主說話者疊在前方
     entries.sort((a, b) => Number(a.isActive) - Number(b.isActive));
 
     for (const ent of entries) {
       const ch = CHARACTERS[ent.cid];
       const img = this.getAnimatedCharImg(ent.cid, now, ent.idx * 1.4);
       if (!img) continue;
-      const targetH = ent.isActive ? 415 : 348;
+      const targetH = ent.isActive ? 410 : 335;
       const scale = targetH / img.height;
       const dw = img.width * scale;
       const dh = img.height * scale;
-      const bob = ent.isActive ? Math.sin(now / 190) * 3 : Math.sin(now / 450 + ent.idx) * 1.5;
-      const baseY = ent.isActive ? 524 : 538;
+      const bob = ent.isActive ? Math.sin(now / 210) * 2.5 : Math.sin(now / 480 + ent.idx) * 1.2;
+      const baseY = botBandTop + 48;
       const dx = ent.cx - dw / 2;
       const dy = baseY - dh + bob;
 
       ctx.save();
       if (ent.isActive) {
         const spot = ctx.createRadialGradient(ent.cx, baseY - dh * 0.45, 16, ent.cx, baseY - dh * 0.45, 220);
-        spot.addColorStop(0, 'rgba(244, 200, 76, 0.34)');
+        spot.addColorStop(0, 'rgba(244, 200, 76, 0.30)');
         spot.addColorStop(1, 'rgba(244, 200, 76, 0)');
         ctx.fillStyle = spot;
         ctx.beginPath();
         ctx.arc(ent.cx, baseY - dh * 0.45, 220, 0, Math.PI * 2);
         ctx.fill();
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = 0.98;
       } else {
-        ctx.globalAlpha = 0.56;
+        ctx.globalAlpha = 0.52;
       }
       ctx.drawImage(img, dx, dy, dw, dh);
 
       if (ent.isActive && step.mood && !resolved) {
-        const mx = ent.cx + dw * 0.28;
-        const my = Math.max(76, dy + 24);
+        const mx = ent.cx + dw * 0.25;
+        const my = Math.max(topBarH + 34, dy + 22);
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
-        ctx.arc(mx, my, 20, 0, Math.PI * 2);
+        ctx.arc(mx, my, 19, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = ch?.color || '#F4C84C';
         ctx.lineWidth = 3;
         ctx.stroke();
-        ctx.font = '700 20px "Noto Sans TC", sans-serif';
+        ctx.font = '700 18px "Noto Sans TC", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = '#202326';
@@ -2289,31 +2263,95 @@ export class StageRenderer {
       ctx.restore();
     }
 
-    // 4. 特定職能分支選擇浮動決策卡（如 Opera/Apple III / Cube 停產）
+    // 紀錄片左下角紀實標題字卡（年份＋歷史篇章）
+    if (step.yearTag || step.headline) {
+      ctx.save();
+      const cardX = 34;
+      const cardY = botBandTop - 82;
+      ctx.fillStyle = 'rgba(10, 12, 18, 0.78)';
+      roundRect(ctx, cardX, cardY, 490, 62, 10);
+      ctx.fill();
+      ctx.fillStyle = '#F4C84C';
+      ctx.fillRect(cardX + 12, cardY + 11, 5, 40);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = '#F4C84C';
+      ctx.font = '800 12.5px "JetBrains Mono", "Noto Sans TC", sans-serif';
+      ctx.fillText(step.yearTag || `ACT ${this.state.act} ARCHIVE`, cardX + 26, cardY + 10);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 18px "Noto Sans TC", sans-serif';
+      ctx.fillText(step.headline || cs.badge || '', cardX + 26, cardY + 29);
+      ctx.restore();
+    }
+    ctx.restore(); // 結束電影主銀幕 clip
+
+    // 3. 電影 2.39:1 上方寬銀幕黑邊＋章節導覽 HUD
+    ctx.fillStyle = '#090B10';
+    ctx.fillRect(0, 0, W, topBarH);
+    ctx.fillStyle = 'rgba(244, 200, 76, 0.28)';
+    ctx.fillRect(0, topBarH - 1, W, 1);
+
+    const badgeTxt = cs.badge || `ACT ${this.state.act} 紀實劇情影像`;
+    ctx.font = '800 13.5px "Noto Sans TC", sans-serif';
+    const badgeW = Math.min(350, Math.max(210, ctx.measureText(badgeTxt).width + 32));
+    ctx.fillStyle = '#F4C84C';
+    roundRect(ctx, 20, 11, badgeW, 32, 16);
+    ctx.fill();
+    ctx.fillStyle = '#202326';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badgeTxt, 20 + badgeW / 2, 27.5);
+
+    const stepX = 20 + badgeW + 10;
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    roundRect(ctx, stepX, 12, 108, 30, 15);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '700 13px "JetBrains Mono", monospace';
+    ctx.fillText(`段落 ${cs.stepIdx + 1}/${cs.totalSteps}`, stepX + 54, 27.5);
+
+    this.drawTopBarCompactChips(ctx, stepX + 118, 10);
+
+    const isPromptPending = Boolean(step.promptRole && step.choices?.length && !resolved);
+    const secLeft = Math.max(1, Math.ceil(((cs.autoAdvanceAt || now + 5000) - now) / 1000));
+    const rightTxt = isPromptPending
+      ? `⚡ 等待【${ROLES[step.promptRole]?.name || step.promptRole}】手機抉擇！`
+      : resolved
+      ? `✅ 已定案｜${secLeft}s 後續播`
+      : `🎞️ ${secLeft}s 自動下段`;
+    ctx.fillStyle = isPromptPending ? '#D95446' : resolved ? '#3E7B5E' : 'rgba(255,255,255,0.14)';
+    roundRect(ctx, W - 310, 11, 290, 32, 16);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.font = '700 13.5px "Noto Sans TC", sans-serif';
+    ctx.fillText(rightTxt, W - 165, 27.5);
+
+    // 4. 特定職能分支選擇浮動決策卡
     if (step.promptRole && Array.isArray(step.choices) && step.choices.length > 0) {
       const roleObj = ROLES[step.promptRole] || ROLES.ops;
       ctx.save();
-      ctx.fillStyle = 'rgba(18, 22, 32, 0.9)';
-      roundRect(ctx, 360, 68, 560, 148, 16);
+      ctx.fillStyle = 'rgba(12, 15, 22, 0.90)';
+      roundRect(ctx, 350, 72, 580, 148, 16);
       ctx.fill();
       ctx.strokeStyle = resolved ? '#82A391' : '#F4C84C';
       ctx.lineWidth = 2.5;
       ctx.stroke();
 
       ctx.fillStyle = roleObj.color;
-      roundRect(ctx, 378, 80, 210, 26, 13);
+      roundRect(ctx, 368, 84, 220, 26, 13);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = '800 12.5px "Noto Sans TC", sans-serif';
-      ctx.fillText(`${roleObj.icon} ${roleObj.name}專屬關鍵決策`, 483, 93.5);
+      ctx.fillText(`${roleObj.icon} ${roleObj.name}專屬關鍵決策`, 478, 97.5);
 
       step.choices.slice(0, 2).forEach((c, idx) => {
-        const cy = 114 + idx * 46;
+        const cy = 118 + idx * 46;
         const isChosen = resolved?.id === c.id;
         ctx.fillStyle = isChosen ? 'rgba(244, 200, 76, 0.25)' : 'rgba(255,255,255,0.08)';
-        roundRect(ctx, 378, cy, 524, 38, 10);
+        roundRect(ctx, 368, cy, 544, 38, 10);
         ctx.fill();
         ctx.strokeStyle = isChosen ? '#F4C84C' : 'rgba(255,255,255,0.22)';
         ctx.lineWidth = isChosen ? 2.5 : 1.2;
@@ -2322,81 +2360,62 @@ export class StageRenderer {
         ctx.textAlign = 'left';
         ctx.font = isChosen ? '800 14px "Noto Sans TC", sans-serif' : '600 13.5px "Noto Sans TC", sans-serif';
         const label = (isChosen ? '✅ ' : '') + (c.label || '');
-        ctx.fillText(label.length > 36 ? label.slice(0, 36) + '…' : label, 392, cy + 19.5);
+        ctx.fillText(label.length > 38 ? label.slice(0, 38) + '…' : label, 382, cy + 19.5);
       });
       ctx.restore();
     }
 
-    // 5. 底部碧藍幻想風 JRPG 透明對白框
-    const boxX = 72;
-    const boxY = 486;
-    const boxW = 1136;
-    const boxH = 188;
-    const boxGrad = ctx.createLinearGradient(0, boxY, 0, boxY + boxH);
-    boxGrad.addColorStop(0, 'rgba(18, 22, 32, 0.90)');
-    boxGrad.addColorStop(1, 'rgba(10, 13, 20, 0.96)');
-    ctx.fillStyle = boxGrad;
-    roundRect(ctx, boxX, boxY, boxW, boxH, 18);
-    ctx.fill();
-    ctx.strokeStyle = '#F4C84C';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
+    // 5. 下方寬銀幕紀錄片黑邊字幕軌（無方形 RPG 對白盒，電影質感字幕＋播放進度軸）
+    const filmBotH = H - 36 - botBandTop;
+    const subGrad = ctx.createLinearGradient(0, botBandTop - 16, 0, H - 36);
+    subGrad.addColorStop(0, 'rgba(9, 11, 16, 0.72)');
+    subGrad.addColorStop(0.18, 'rgba(9, 11, 16, 0.96)');
+    subGrad.addColorStop(1, '#080A0E');
+    ctx.fillStyle = subGrad;
+    ctx.fillRect(0, botBandTop, W, filmBotH);
+    ctx.fillStyle = 'rgba(244, 200, 76, 0.35)';
+    ctx.fillRect(0, botBandTop, W, 1.5);
 
-    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-    ctx.lineWidth = 1;
-    roundRect(ctx, boxX + 6, boxY + 6, boxW - 12, boxH - 12, 13);
-    ctx.stroke();
-
-    // 說話者名牌標籤
-    const speakerCh = CHARACTERS[activeSpeakerId] || { name: activeSpeakerId || '旁白', roleTitle: '', color: '#F4C84C' };
+    const speakerCh = CHARACTERS[activeSpeakerId] || { name: activeSpeakerId || '紀實旁白', roleTitle: '', color: '#F4C84C' };
     const spName = speakerCh.name;
-    ctx.font = '800 19px "Noto Sans TC", sans-serif';
-    const tabW = Math.max(176, ctx.measureText(spName).width + 44);
+    ctx.font = '800 16.5px "Noto Sans TC", sans-serif';
+    const tabW = Math.max(152, ctx.measureText(spName).width + 36);
     ctx.fillStyle = speakerCh.color || '#F4C84C';
-    roundRect(ctx, boxX + 26, boxY - 20, tabW, 40, 20);
+    roundRect(ctx, 56, botBandTop + 14, tabW, 30, 15);
     ctx.fill();
-    ctx.strokeStyle = '#F6F1E7';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
     ctx.fillStyle = '#FFFFFF';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(spName, boxX + 26 + tabW / 2, boxY);
+    ctx.fillText(spName, 56 + tabW / 2, botBandTop + 29.5);
 
     if (speakerCh.roleTitle) {
       ctx.textAlign = 'left';
       ctx.fillStyle = '#F4C84C';
-      ctx.font = '700 14px "Noto Sans TC", sans-serif';
-      ctx.fillText(speakerCh.roleTitle, boxX + 26 + tabW + 14, boxY + 14);
+      ctx.font = '700 13.5px "Noto Sans TC", sans-serif';
+      ctx.fillText(speakerCh.roleTitle, 56 + tabW + 14, botBandTop + 29.5);
     }
 
-    // 逐字吐出劇情台詞（保留真實史實細節）
+    // 紀錄片漸顯台詞字幕
     const fullText = resolved?.replyText || step.text || '';
     const textStartAt = resolved?.at || cs.stepStartedAt || now;
-    const shownCount = Math.max(1, Math.floor(Math.max(0, now - textStartAt) / 28));
+    const shownCount = Math.max(1, Math.floor(Math.max(0, now - textStartAt) / 22));
     const charsArr = Array.from(fullText);
     const visibleStr = charsArr.slice(0, shownCount).join('');
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillStyle = '#F6F1E7';
-    ctx.font = '600 24px "Noto Sans TC", sans-serif';
-    const lines = this.wrapCjkLines(ctx, visibleStr, boxW - 96, 3);
+    ctx.fillStyle = '#F8F4EC';
+    ctx.font = '600 22px "Noto Sans TC", sans-serif';
+    const lines = this.wrapCjkLines(ctx, visibleStr, W - 120, 3);
     lines.forEach((ln, idx) => {
-      ctx.fillText(ln, boxX + 44, boxY + 40 + idx * 38);
+      ctx.fillText(ln, 56, botBandTop + 52 + idx * 31);
     });
 
-    // 底部操作提示＆閃爍箭頭
-    ctx.fillStyle = 'rgba(255,255,255,0.58)';
-    ctx.font = '600 13px "Noto Sans TC", sans-serif';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('🔒 劇情演出鎖定期間：請專注大螢幕對話與史實脈絡', boxX + 44, boxY + boxH - 22);
-
-    const triBounce = Math.sin(now / 180) * 4;
-    ctx.textAlign = 'right';
+    // 紀錄片播放進度條
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(56, H - 46, W - 112, 3);
     ctx.fillStyle = '#F4C84C';
-    ctx.font = '800 16px "Noto Sans TC", sans-serif';
-    ctx.fillText('NEXT ▼', boxX + boxW - 34, boxY + boxH - 22 + triBounce);
+    ctx.fillRect(56, H - 46, (W - 112) * panT, 3);
 
     // 最底層實況條＋公評
     ctx.fillStyle = '#14171F';
@@ -2404,10 +2423,10 @@ export class StageRenderer {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#F4C84C';
     ctx.font = '700 13px "Noto Sans TC", sans-serif';
-    ctx.fillText('STORY｜', 20, H - 18);
+    ctx.fillText('FILM｜', 20, H - 18);
     ctx.fillStyle = '#E2DDD4';
     ctx.font = '500 13.5px "Noto Sans TC", sans-serif';
-    ctx.fillText(this.state.logs?.[0]?.text || cs.badge || '', 90, H - 18);
+    ctx.fillText(this.state.logs?.[0]?.text || cs.badge || '', 84, H - 18);
     this.drawStageChatFeed(ctx, W, H, now, 44);
   }
 

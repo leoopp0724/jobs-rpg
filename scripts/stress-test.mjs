@@ -553,14 +553,24 @@ async function run() {
   await postBattleVoteP;
   console.log('✅ 手機舞台動作、主持人改職、談判 BOSS 對戰與背包戰術道具實戰驗證通過');
 
-  // 14. 驗證 V4 企業模擬與測試權限：leoopp 登入、層數疊加機率曲線、雙極悖論、GPS 定位、免金鑰 AI NPC 多議題分流與不洩漏陰暗面、雙版本切換與結局黑箱解密
-  const { LEVERAGE_TIERS: GD_TIERS, evaluateDualImpactParadox: GD_DUAL } = await import('../public/js/game-data.js');
+  // 14. 驗證 V4 企業模擬與測試權限：leoopp 登入、層數疊加機率曲線、雙極悖論、GPS 定位、免金鑰 AI NPC 多議題分流與多輪上下文追問、紀錄片多段分鏡
+  const {
+    LEVERAGE_TIERS: GD_TIERS,
+    evaluateDualImpactParadox: GD_DUAL,
+    CUTSCENES: GD_CUTSCENES,
+  } = await import('../public/js/game-data.js');
   const { fallbackEvaluateNpcTurn: EVAL_OFFLINE_NPC } = await import('../server/npc-ai.js');
   assert.equal(GD_TIERS[1].ratePct, 90);
   assert.equal(GD_TIERS[10].ratePct, 10);
   assert.ok(GD_TIERS[1].ratePct > GD_TIERS[5].ratePct && GD_TIERS[5].ratePct > GD_TIERS[10].ratePct);
   assert.equal(GD_DUAL(100, 18).skipNegative, true);
   assert.equal(GD_DUAL(15, 95).skipPositive, true);
+  for (const cs of Object.values(GD_CUTSCENES)) {
+    assert.ok(Array.isArray(cs.steps) && cs.steps.length >= 3, `Cutscene ${cs.id} must have >=3 documentary steps`);
+    for (const st of cs.steps) {
+      assert.ok(st.sceneUrl && st.yearTag && st.headline, `Cutscene ${cs.id} step missing sceneUrl/yearTag/headline`);
+    }
+  }
 
   const npcSamplePlayer = { roleName: '硬體工程師', name: '驗收員', valuationMult: 1.5, techMoat: 2, boardEquity: 10, cash: 25, auditRisk: 0 };
   const casualReplies = ['woz', 'board', 'rock', 'gates', 'ive'].map((id) =>
@@ -571,6 +581,12 @@ async function run() {
   assert.match(wozPriceReply.publicReply, /Apple III|Mac|Lisa|定價|9,995|機殼|散熱|Apple II/);
   const ivePriceReply = EVAL_OFFLINE_NPC({ npcId: 'ive', player: npcSamplePlayer, playerText: '麥金塔的定價跟產品策略這樣合理嗎？', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: [] } });
   assert.equal(ivePriceReply.chosenAction, 'boost_product_polish');
+  const iveAbHistory = [{ from: 'npc', text: '說到底，你想證明的是哪一邊：是拿掉散熱風扇的極致美學，還是先確保出貨良率的妥協方案？' }];
+  const iveLatterReply = EVAL_OFFLINE_NPC({ npcId: 'ive', player: npcSamplePlayer, playerText: '後者', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: iveAbHistory } });
+  assert.ok(!iveLatterReply.publicReply.includes('「後者」這類熱鬧的話題'), `Must resolve 後者 from history instead of echoing filler word! Got: ${iveLatterReply.publicReply}`);
+  assert.match(iveLatterReply.publicReply, /良率|妥協|後者/);
+  const iveFormerReply = EVAL_OFFLINE_NPC({ npcId: 'ive', player: npcSamplePlayer, playerText: '前者', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: iveAbHistory } });
+  assert.match(iveFormerReply.publicReply, /散熱|美學|前者/);
   const qAct1 = EVAL_OFFLINE_NPC({ npcId: 'board', player: npcSamplePlayer, playerText: '現在到底該怎麼辦比較好？', roomContext: { act: 1, immunityActive: false }, npcMemory: { trust: 0, history: [] } }).publicReply;
   const qAct3 = EVAL_OFFLINE_NPC({ npcId: 'board', player: npcSamplePlayer, playerText: '現在到底該怎麼辦比較好？', roomContext: { act: 3, immunityActive: true }, npcMemory: { trust: 0, history: [] } }).publicReply;
   assert.notEqual(qAct1, qAct3, 'Act-aware guidance must adapt between Act 1 and Act 3');
@@ -647,17 +663,48 @@ async function run() {
   pA.off('message', checkLeak);
   assert.equal(pASecretLeak, false, 'Normal player socket must never receive NPC privateThought mid-game');
 
+  // 15. 驗證互動技術壁壘工坊習得真實技能 + 主持人專屬學號出席紀錄（不外洩至公開狀態）
+  const { TECH_MASTERY_CHALLENGES: GD_DRILLS } = await import('../public/js/game-data.js');
+  const firstDrill = GD_DRILLS[0];
+  const wrongIdx = (firstDrill.correctIndex + 1) % firstDrill.options.length;
+  const wrongDrillP = waitForMsg(pA, (m) => m.type === 'skill_drill_result' && m.ok === false, 4000, 'Step15 wrong drill');
+  pA.send(JSON.stringify({ type: 'player_skill_challenge', challengeId: firstDrill.id, choiceIndex: wrongIdx }));
+  await wrongDrillP;
+  await new Promise((r) => setTimeout(r, 1350));
+
+  const okDrillP = waitForMsg(pA, (m) => m.type === 'skill_drill_result' && m.ok === true, 4000, 'Step15 right drill');
+  const learnedStateP = waitForMsg(
+    pA,
+    (m) => m.type === 'state' && m.state.players?.find((pl) => pl.uid === pAJoined.uid)?.learnedSkills?.includes(firstDrill.skillId),
+    4000,
+    'Step15 skill stored on player'
+  );
+  const hostRosterAttendanceP = waitForMsg(
+    scHost,
+    (m) =>
+      m.type === 'admin_roster' &&
+      Array.isArray(m.attendanceLog) &&
+      m.attendanceLog.some((a) => a.studentId === 'B11206666' && a.nickname === '道具手' && a.skillsLearned >= 1) &&
+      m.attendanceLog.some((a) => a.studentId === 'LEOOPP'),
+    4000,
+    'Step15 host attendanceLog Student ID tracking'
+  );
+  pA.send(JSON.stringify({ type: 'player_skill_challenge', challengeId: firstDrill.id, choiceIndex: firstDrill.correctIndex }));
+  await Promise.all([okDrillP, learnedStateP, hostRosterAttendanceP]);
+
   // 測試股市下單（私聊後疑似內線）＋ leoopp 調整數值與權能上限 1
   pA.send(JSON.stringify({ type: 'player_stock_trade', ticker: 'AAPL', side: 'buy' }));
   const authSetP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.players?.find((pl) => pl.uid === devJoined.uid)?.authority === 'reality_anchor', 4000, 'Step14 dev grant authority');
   pDev.send(JSON.stringify({ type: 'dev_command', cmd: 'grant_authority', authId: 'reality_anchor' }));
   await authSetP;
 
-  // 確認進行中時 truthRevealTimeline 必須為 null；推進至結局後才解封真相解密
-  const midCheckP = waitForMsg(pA, (m) => m.type === 'state', 4000, 'Step14 mid truth null check');
+  // 確認進行中時 truthRevealTimeline 必須為 null，且公開玩家列表中絕不暴露完整學號 studentId
+  const midCheckP = waitForMsg(pA, (m) => m.type === 'state', 4000, 'Step14 mid truth & privacy check');
   pA.send(JSON.stringify({ type: 'player_turn', yaw: 1.3 }));
   const midState = await midCheckP;
   assert.equal(midState.state.truthRevealTimeline, null, 'truthRevealTimeline must stay hidden before ending');
+  assert.ok(midState.state.appVersion, 'Public room state must advertise appVersion for client cache invalidation');
+  assert.ok(midState.state.players.every((pl) => pl.studentId === undefined), 'Full studentId must NEVER appear in public broadcast state');
 
   const act3ReadyP = waitForMsg(scHost, (m) => m.type === 'state' && m.state.act === 3, 4000, 'Step14 act 3');
   pDev.send(JSON.stringify({ type: 'dev_command', cmd: 'jump_act', act: 3 }));
@@ -681,13 +728,13 @@ async function run() {
   }, 200);
   const endedState = await act3EndedP;
   assert.ok(endedState.state.truthRevealTimeline.length >= 1, 'Truth Reveal unlocks cleanly at game end!');
-  console.log('✅ V4 全部擴充機制（leoopp測試帳號／層數疊加機率曲線／第一人稱轉向／GPS定位卡／NPC雙腦不外洩／隱藏彩蛋權能／黑箱大公開）驗證通過');
+  console.log('✅ V4 全部擴充機制＋紀錄片多段場景＋AI上下文延續＋互動技能習得＋控制台學號出席追蹤 驗證通過');
 
   pDev.close();
   pA.close();
   pB.close();
   scHost.close();
-  console.log('🎉 全部 40 人壓力測試與 V4 第一人稱商業模擬驗證完美通過！');
+  console.log('🎉 全部 40 人壓力測試與 Mini-MMORPG 全系統驗證完美通過！');
 }
 
 run().catch((err) => {

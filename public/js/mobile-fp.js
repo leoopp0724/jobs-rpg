@@ -21,6 +21,7 @@ export class FirstPersonEngine {
     this.lastMoveTapAt = 0;
     this.lastTurnSentAt = 0;
     this.currentTarget = null;
+    this.waypoint = null;
     this.showMiniMap = true;
     this.lastSceneUrl = '';
     this.prevSceneUrl = '';
@@ -33,6 +34,10 @@ export class FirstPersonEngine {
     this.preloadScenes();
     this.bindPointerLook();
     this.startLoop();
+  }
+
+  setWaypoint(wp) {
+    this.waypoint = wp && Number.isFinite(wp.c) && Number.isFinite(wp.r) ? wp : null;
   }
 
   getImg(url) {
@@ -203,6 +208,18 @@ export class FirstPersonEngine {
     return x;
   }
 
+  getRoomWallTheme(roomId = '') {
+    const id = String(roomId || '');
+    if (id.includes('garage')) return { light: '#A67D53', dark: '#7D5836', trim: '#EEDBBE', floorA: '#B8A891', floorB: '#A6967E' };
+    if (id.includes('mac')) return { light: '#4B678C', dark: '#364D6B', trim: '#D6E4F7', floorA: '#CFD6DF', floorB: '#C0C8D4' };
+    if (id.includes('lisa')) return { light: '#9E6E52', dark: '#7A5139', trim: '#F6E2CE', floorA: '#DFCFC1', floorB: '#D1BFAE' };
+    if (id.includes('pixar')) return { light: '#B06A4B', dark: '#8A4F35', trim: '#FAD8BE', floorA: '#DFD2C3', floorB: '#CFC0AF' };
+    if (id.includes('next')) return { light: '#2D3440', dark: '#1E232B', trim: '#82A391', floorA: '#353C49', floorB: '#2A303B' };
+    if (id.includes('boardroom') || id.includes('negotiation')) return { light: '#7A5E46', dark: '#5A4330', trim: '#F4C84C', floorA: '#CFC5B4', floorB: '#C0B5A2' };
+    if (id.includes('cube') || id.includes('store') || id.includes('keynote')) return { light: '#8E97A4', dark: '#67707D', trim: '#F5F7FA', floorA: '#DFE3EA', floorB: '#CFD5DE' };
+    return { light: '#D8CFC0', dark: '#B9AF9E', trim: '#202326', floorA: '#E5DEC9', floorB: '#D7CEB7' };
+  }
+
   render() {
     const ctx = this.ctx;
     if (!ctx || !this.canvas) return;
@@ -224,7 +241,7 @@ export class FirstPersonEngine {
       return;
     }
 
-    // 平滑追蹤位置與視角旋轉
+    // 1. 連續插值追蹤移動與 360° 旋轉
     const tx = me.c + 0.5;
     const ty = me.r + 0.5;
     const stepDelta = Math.hypot(tx - this.visC, ty - this.visR);
@@ -239,116 +256,216 @@ export class FirstPersonEngine {
     const room = this.getCurrentRoom(actDef, this.visC, this.visR);
     const normYaw = this.normalizeAngle(this.yaw);
     const dirInfo = this.getCompassSector(normYaw);
-    const sceneUrl =
-      room?.fpViews?.[dirInfo.key] || room?.fpScene || FP_SCENES.cupertino;
+    const sceneUrl = room?.fpViews?.[dirInfo.key] || room?.fpScene || FP_SCENES.cupertino;
     if (sceneUrl !== this.lastSceneUrl) {
       if (this.lastSceneUrl) this.prevSceneUrl = this.lastSceneUrl;
       this.lastSceneUrl = sceneUrl;
-      this.sceneFade = this.prevSceneUrl ? 0.08 : 1;
+      this.sceneFade = this.prevSceneUrl ? 0.12 : 1;
     }
     this.sceneFade = Math.min(1, this.sceneFade + 0.14);
 
     const bgImg = this.getImg(sceneUrl);
-    const prevImg = this.prevSceneUrl && this.prevSceneUrl !== sceneUrl ? this.getImg(this.prevSceneUrl) : null;
     const now = Date.now();
-    const bobY = Math.sin(this.stepPhase) * (stepDelta > 0.03 ? 4.5 : 1.0);
-    const horizonY = H * 0.54 + bobY;
+    const bobY = Math.sin(this.stepPhase) * (stepDelta > 0.03 ? 4.2 : 0.7);
+    const horizonY = Math.round(H * 0.5 + bobY);
 
-    // 1. 畫出第一人稱多角度眼平實景透視圖（隨東南西北方向切換房間不同視角＋扇區內微幅視差＋轉頭淡入）
-    const relYaw = this.normalizeAngle(normYaw - dirInfo.centerRad); // -PI/4..PI/4
-    const drawW = W * 1.32;
-    const drawH = H * 1.12;
-    const offsetX = (W - drawW) / 2 - (relYaw / (Math.PI / 4)) * (drawW - W) * 0.36;
-    const offsetY = (H - drawH) / 2 + bobY * 0.7;
+    // 2. 天空／場域全景藝術天花與開闊天窗（隨完整 360° yaw 連續環景平移）
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+    skyGrad.addColorStop(0, '#222834');
+    skyGrad.addColorStop(1, '#4C5566');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, W, horizonY + 8);
 
-    if (prevImg && this.sceneFade < 1) {
-      ctx.drawImage(prevImg, offsetX, offsetY, drawW, drawH);
-    }
     if (bgImg) {
+      const panoW = W * 1.45;
+      const panoH = H * 0.86;
+      const panRatio = (normYaw / Math.PI) * 0.48; // -0.48..0.48
+      const px = (W - panoW) / 2 - panRatio * (panoW - W);
       ctx.save();
-      ctx.globalAlpha = this.sceneFade;
-      ctx.drawImage(bgImg, offsetX, offsetY, drawW, drawH);
+      ctx.globalAlpha = 0.78 * this.sceneFade;
+      ctx.drawImage(bgImg, px, Math.max(-30, bobY * 0.5 - 14), panoW, panoH);
       ctx.restore();
     }
 
-    // 柔和氛圍壓暗底部以突出透視地板與人物站立立體感
-    const floorGrad = ctx.createLinearGradient(0, horizonY - 20, 0, H);
-    floorGrad.addColorStop(0, 'rgba(28, 25, 22, 0)');
-    floorGrad.addColorStop(1, 'rgba(24, 22, 19, 0.34)');
+    // 3. 世界座標透視地板（與牆體同一水平線與空間深度感）
+    const theme = this.getRoomWallTheme(room?.id);
+    const floorGrad = ctx.createLinearGradient(0, horizonY, 0, H);
+    floorGrad.addColorStop(0, '#2F2C27');
+    floorGrad.addColorStop(0.28, theme.floorB);
+    floorGrad.addColorStop(1, theme.floorA);
     ctx.fillStyle = floorGrad;
-    ctx.fillRect(0, horizonY - 20, W, H - horizonY + 20);
+    ctx.fillRect(0, horizonY, W, H - horizonY);
 
-    // 1b. 若眼前 1～3 格內正對未解鎖的門閘或封鎖牆，顯示立體門鎖警示線
-    const aheadC = Math.round(me.c + Math.cos(normYaw) * 1.5);
-    const aheadR = Math.round(me.r + Math.sin(normYaw) * 1.5);
+    // 4. 建立即時格線障礙圖供 360° 連續光線投射（walkable / locked gates / sealed rooms）
+    const walkable = new Set(actDef?.walkableDef?.base || []);
     const unlockedSet = new Set(state.unlockedGates || []);
-    let aheadLockedGate = false;
+    const lockedGateCells = new Set();
     for (const [gid, cells] of Object.entries(actDef?.walkableDef?.gates || {})) {
-      if (!unlockedSet.has(gid) && (cells.has(`${aheadC},${aheadR}`) || cells.has(`${Math.round(me.c + Math.cos(normYaw))},${Math.round(me.r + Math.sin(normYaw))}`))) {
-        aheadLockedGate = true;
-        break;
+      if (unlockedSet.has(gid)) {
+        cells.forEach((cell) => walkable.add(cell));
+      } else {
+        cells.forEach((cell) => lockedGateCells.add(cell));
       }
     }
-    if (aheadLockedGate) {
+    const sealedCells = new Set();
+    for (const rm of actDef?.rooms || []) {
+      if ((state.sealedZones || []).includes(rm.id)) {
+        const [c1, r1, c2, r2] = rm.rect;
+        for (let c = c1; c <= c2; c++) {
+          for (let r = r1; r <= r2; r++) {
+            walkable.delete(`${c},${r}`);
+            sealedCells.add(`${c},${r}`);
+          }
+        }
+      }
+    }
+
+    // 5. 真・360° 無縫 DDA 光線投射牆面（無魚眼變形！每一度轉頭都會看到牆角、走廊與閘門平滑轉動）
+    const dirX = Math.cos(this.yaw);
+    const dirY = Math.sin(this.yaw);
+    const fovScale = 0.78;
+    const planeX = -dirY * fovScale;
+    const planeY = dirX * fovScale;
+    const numRays = 112;
+    const colW = W / numRays;
+    const zBuffer = new Float32Array(numRays);
+
+    for (let i = 0; i < numRays; i++) {
+      const cameraX = (2 * i) / numRays - 1;
+      const rayDirX = dirX + planeX * cameraX;
+      const rayDirY = dirY + planeY * cameraX;
+
+      let mapX = Math.floor(this.visC);
+      let mapY = Math.floor(this.visR);
+      const deltaDistX = Math.abs(rayDirX) < 1e-6 ? 1e30 : Math.abs(1 / rayDirX);
+      const deltaDistY = Math.abs(rayDirY) < 1e-6 ? 1e30 : Math.abs(1 / rayDirY);
+
+      let stepX = 1;
+      let sideDistX = 0;
+      if (rayDirX < 0) {
+        stepX = -1;
+        sideDistX = (this.visC - mapX) * deltaDistX;
+      } else {
+        stepX = 1;
+        sideDistX = (mapX + 1.0 - this.visC) * deltaDistX;
+      }
+
+      let stepY = 1;
+      let sideDistY = 0;
+      if (rayDirY < 0) {
+        stepY = -1;
+        sideDistY = (this.visR - mapY) * deltaDistY;
+      } else {
+        stepY = 1;
+        sideDistY = (mapY + 1.0 - this.visR) * deltaDistY;
+      }
+
+      let hitKind = null; // null | 'wall' | 'gate' | 'sealed'
+      let side = 0;
+      for (let step = 0; step < 22; step++) {
+        if (sideDistX < sideDistY) {
+          sideDistX += deltaDistX;
+          mapX += stepX;
+          side = 0;
+        } else {
+          sideDistY += deltaDistY;
+          mapY += stepY;
+          side = 1;
+        }
+        const key = `${mapX},${mapY}`;
+        if (mapX < 0 || mapY < 0 || mapX >= GRID.COLS || mapY >= GRID.ROWS) {
+          hitKind = 'wall';
+          break;
+        }
+        if (sealedCells.has(key)) {
+          hitKind = 'sealed';
+          break;
+        }
+        if (lockedGateCells.has(key)) {
+          hitKind = 'gate';
+          break;
+        }
+        if (!walkable.has(key)) {
+          hitKind = 'wall';
+          break;
+        }
+      }
+
+      if (!hitKind) {
+        zBuffer[i] = 22;
+        continue;
+      }
+
+      const perpDist = Math.max(0.22, side === 0 ? sideDistX - deltaDistX : sideDistY - deltaDistY);
+      zBuffer[i] = perpDist;
+
+      // 讓太遠處 (> 9 格) 自然半透明露出後方時代風景畫，兼顧開放園區景深美感
+      const fogAlpha = Math.max(0, Math.min(0.92, 1.05 - perpDist / 13.5));
+      if (fogAlpha <= 0.04) continue;
+
+      const wallH = Math.min(H * 1.4, (H * 0.78) / perpDist);
+      const topY = horizonY - wallH * 0.56;
+      const sx = i * colW;
+
+      let wallX = side === 0 ? this.visR + perpDist * rayDirY : this.visC + perpDist * rayDirX;
+      wallX -= Math.floor(wallX);
+      const isCornerSeam = wallX < 0.055 || wallX > 0.945;
+
       ctx.save();
-      ctx.fillStyle = 'rgba(217, 84, 70, 0.16)';
-      ctx.fillRect(W * 0.28, H * 0.24, W * 0.44, H * 0.42);
-      ctx.strokeStyle = 'rgba(217, 84, 70, 0.72)';
-      ctx.lineWidth = 2.5;
-      ctx.setLineDash([8, 6]);
-      ctx.strokeRect(W * 0.28, H * 0.24, W * 0.44, H * 0.42);
-      ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(32, 35, 38, 0.88)';
-      this.roundRect(ctx, W / 2 - 110, H * 0.25, 220, 28, 14);
-      ctx.fill();
-      ctx.fillStyle = '#FFE3DD';
-      ctx.font = '800 12px "Noto Sans TC", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('🔒 前方通道鎖定中（需解開本區主線）', W / 2, H * 0.25 + 14);
+      ctx.globalAlpha = fogAlpha;
+      if (hitKind === 'gate') {
+        // 半穿透紅色科技門閘欄柵（看得出未解鎖大門擋路與後方光影）
+        const isBar = Math.floor(wallX * 6) % 2 === 0;
+        ctx.fillStyle = isBar ? 'rgba(217, 84, 70, 0.72)' : 'rgba(255, 220, 210, 0.16)';
+        ctx.fillRect(sx, topY, colW + 0.8, wallH);
+        ctx.fillStyle = '#D95446';
+        ctx.fillRect(sx, topY, colW + 0.8, Math.max(3, wallH * 0.08));
+        ctx.fillRect(sx, topY + wallH - Math.max(3, wallH * 0.08), colW + 0.8, Math.max(3, wallH * 0.08));
+      } else if (hitKind === 'sealed') {
+        const stripe = Math.floor((wallX + (side ? 0.25 : 0)) * 5) % 2 === 0;
+        ctx.fillStyle = stripe ? '#242730' : '#7A2D26';
+        ctx.fillRect(sx, topY, colW + 0.8, wallH);
+      } else {
+        const cellRoom = this.getCurrentRoom(actDef, mapX, mapY);
+        const wTheme = this.getRoomWallTheme(cellRoom?.id || room?.id);
+        ctx.fillStyle = isCornerSeam ? 'rgba(32, 35, 38, 0.6)' : side === 1 ? wTheme.dark : wTheme.light;
+        ctx.fillRect(sx, topY, colW + 0.8, wallH);
+        // 建築上緣壓條與下緣踢腳線
+        ctx.fillStyle = wTheme.trim;
+        ctx.fillRect(sx, topY, colW + 0.8, Math.max(2, wallH * 0.045));
+        ctx.fillStyle = 'rgba(20, 23, 28, 0.45)';
+        ctx.fillRect(sx, topY + wallH - Math.max(2, wallH * 0.06), colW + 0.8, Math.max(2, wallH * 0.06));
+      }
       ctx.restore();
     }
 
-    // 1c. 極細微透視走廊地面導引線（強化前進步伐與距離空間感）
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255, 248, 232, 0.16)';
-    ctx.lineWidth = 1;
-    const vpX = W / 2 - relYaw * 160;
-    for (let i = -5; i <= 5; i++) {
-      ctx.beginPath();
-      ctx.moveTo(vpX + i * 26, horizonY + 6);
-      ctx.lineTo(W / 2 + i * 195, H);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // 2. 收集視野內的全部互動物件、NPC、同房同學與 GPS 定位信標，做遠近透視投影！
+    // 6. 使用與射線牆面完全一致的攝影機矩陣 [dir, plane] 投影全部 3D 物件／NPC／同班隊友／追蹤導航信標！
+    const invDet = 1.0 / (planeX * dirY - dirX * planeY);
     const projected = [];
-    const fovHalf = 1.05; // ~120 度寬廣可視角
-    const focalX = W * 0.64;
 
     const pushEntity = (ent) => {
       const dx = ent.ec - this.visC;
       const dy = ent.er - this.visR;
       const dist = Math.hypot(dx, dy);
-      if (dist > 11.5 || dist < 0.25) return;
+      if (dist > 14 || dist < 0.22) return;
 
-      const cos = Math.cos(this.yaw);
-      const sin = Math.sin(this.yaw);
-      // Camera space: forward = depth, right = lateral
-      const depth = dx * cos + dy * sin;
-      const lateral = -dx * sin + dy * cos;
-      if (depth <= 0.35) return;
-      const relAngle = Math.atan2(lateral, depth);
-      if (Math.abs(relAngle) > fovHalf) return;
+      const transformX = invDet * (dirY * dx - dirX * dy);
+      const transformY = invDet * (-planeY * dx + planeX * dy); // 真實前後深度
+      if (transformY <= 0.28) return;
 
-      const sx = W / 2 + (lateral / depth) * focalX;
-      const scale = Math.min(2.15, Math.max(0.24, 2.2 / (depth + 0.35)));
-      const groundY = horizonY + Math.min(H * 0.42, (0.98 / (depth + 0.35)) * (H * 0.48));
-      projected.push({ ...ent, dist, depth, sx, scale, groundY });
+      const sx = (W / 2) * (1 + transformX / transformY);
+      if (sx < -90 || sx > W + 90) return;
+
+      // 確認是否有實牆擋在前面（除非是導航光束或全場廣播 GPS）
+      const rayIdx = Math.max(0, Math.min(numRays - 1, Math.floor((sx / W) * numRays)));
+      const occluded = transformY > zBuffer[rayIdx] + 0.35;
+      if (occluded && ent.kind !== 'waypoint' && ent.kind !== 'pin') return;
+
+      const scale = Math.min(2.15, Math.max(0.24, 2.05 / (transformY + 0.25)));
+      const groundY = horizonY + Math.min(H * 0.44, (0.39 * H) / transformY);
+      projected.push({ ...ent, dist, depth: transformY, sx, scale, groundY, occluded });
     };
 
-    // 節點（NPC / 拾取 / 寶箱 / 分歧門 / 集氣區 / 個人支線）
     for (const node of actDef?.nodes || []) {
       if (node.missionType === 'side' && node.role !== me.role && !me.isDev) continue;
       if (node.type === 'pickup' && (state.solvedNodes || []).includes(node.id)) continue;
@@ -364,7 +481,6 @@ export class FirstPersonEngine {
       });
     }
 
-    // 其他同場同學
     for (const p of state.players || []) {
       if (p.uid === me.uid) continue;
       pushEntity({
@@ -377,38 +493,52 @@ export class FirstPersonEngine {
       });
     }
 
-    // 收到或發出的即時 GPS 定位 Pin
     for (const pin of state.locationPins || []) {
-      if (pin.act !== state.act) continue;
-      if (now - pin.at > 65_000) continue;
+      if (pin.act !== state.act || now - pin.at > 65_000) continue;
       pushEntity({
         kind: 'pin',
         id: pin.id,
         ec: pin.c + 0.5,
         er: pin.r + 0.5,
         pin,
-        label: `📍 ${pin.fromName} 位置`,
+        label: `🚩 ${pin.fromName} 集結中`,
       });
     }
 
-    // 遠到近排序繪製（Painter's Algorithm）
+    if (this.waypoint) {
+      pushEntity({
+        kind: 'waypoint',
+        id: 'active_wp',
+        ec: this.waypoint.c + 0.5,
+        er: this.waypoint.r + 0.5,
+        label: `🎯 ${this.waypoint.label || '追蹤目標'}`,
+      });
+    }
+
     projected.sort((a, b) => b.depth - a.depth);
     let bestTarget = null;
     let bestCenterScore = Infinity;
 
     for (const ent of projected) {
       const centerDist = Math.abs(ent.sx - W / 2);
-      if (centerDist < 85 && ent.dist < 3.6 && centerDist + ent.dist * 10 < bestCenterScore) {
+      if (
+        (ent.kind === 'node' || ent.kind === 'player') &&
+        !ent.occluded &&
+        centerDist < 85 &&
+        ent.dist < 3.6 &&
+        centerDist + ent.dist * 10 < bestCenterScore
+      ) {
         bestCenterScore = centerDist + ent.dist * 10;
         bestTarget = ent;
       }
 
       ctx.save();
       const s = ent.scale;
-      // 地面投影橢圓
+      if (ent.occluded) ctx.globalAlpha = 0.62;
+
       ctx.fillStyle = 'rgba(18, 20, 24, 0.34)';
       ctx.beginPath();
-      ctx.ellipse(ent.sx, ent.groundY + 4 * s, 32 * s, 9 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(ent.sx, ent.groundY + 4 * s, 30 * s, 8 * s, 0, 0, Math.PI * 2);
       ctx.fill();
 
       if (ent.kind === 'node') {
@@ -422,9 +552,7 @@ export class FirstPersonEngine {
           const img = this.getImg(imgUrl);
           const figH = 148 * s;
           const figW = 148 * s;
-          if (img) {
-            ctx.drawImage(img, ent.sx - figW / 2, ent.groundY - figH + 6 * s, figW, figH);
-          }
+          if (img) ctx.drawImage(img, ent.sx - figW / 2, ent.groundY - figH + 6 * s, figW, figH);
           this.drawFloatingTag(ctx, ent.sx, ent.groundY - figH - 8 * s, `💬 ${ch.name}`, ch.color || '#F47742', s);
         } else {
           const pedW = 54 * s;
@@ -439,9 +567,7 @@ export class FirstPersonEngine {
           ctx.arc(ent.sx, py + pedH / 2, pedW * 0.54, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-          if (ic) {
-            ctx.drawImage(ic, ent.sx - pedW * 0.36, py + pedH * 0.14, pedW * 0.72, pedH * 0.72);
-          }
+          if (ic) ctx.drawImage(ic, ent.sx - pedW * 0.36, py + pedH * 0.14, pedW * 0.72, pedH * 0.72);
           const shortLbl = n.title.length > 12 ? n.title.slice(0, 12) + '…' : n.title;
           this.drawFloatingTag(ctx, ent.sx, py - 10 * s, shortLbl, glowColor, s);
         }
@@ -457,24 +583,45 @@ export class FirstPersonEngine {
         }
         const tagText = p.status === 'sleeping' ? `${p.nickname} (Zzz)` : p.nickname;
         this.drawFloatingTag(ctx, ent.sx, ent.groundY - figH - 8 * s, tagText, role.color, s);
-      } else if (ent.kind === 'pin') {
-        const pulse = 1 + 0.14 * Math.sin(now / 220);
-        const beamH = 140 * s * pulse;
-        ctx.fillStyle = 'rgba(217, 84, 70, 0.22)';
+      } else if (ent.kind === 'pin' || ent.kind === 'waypoint') {
+        const isWp = ent.kind === 'waypoint';
+        const beamH = (isWp ? 180 : 140) * s * (1 + 0.12 * Math.sin(now / 220));
+        ctx.fillStyle = isWp ? 'rgba(67, 140, 200, 0.28)' : 'rgba(217, 84, 70, 0.24)';
         ctx.fillRect(ent.sx - 10 * s, ent.groundY - beamH, 20 * s, beamH);
-        this.drawFloatingTag(ctx, ent.sx, ent.groundY - beamH - 8 * s, ent.label, '#D95446', s);
+        this.drawFloatingTag(
+          ctx,
+          ent.sx,
+          ent.groundY - beamH - 8 * s,
+          `${ent.label} (${ent.dist.toFixed(0)}m)`,
+          isWp ? '#438CC8' : '#D95446',
+          Math.max(0.45, s)
+        );
       }
       ctx.restore();
     }
 
     this.currentTarget = bestTarget;
 
-    // 3. 左上第一人稱當前空間與方向指示徽章
+    // 7. 左上角：空間羅盤＋全向角＋即時目標導航指示條
+    const deg = ((Math.round((normYaw * 180) / Math.PI) % 360) + 360) % 360;
+    let wpHint = '';
+    if (this.waypoint) {
+      const wpDist = Math.hypot(this.waypoint.c + 0.5 - this.visC, this.waypoint.r + 0.5 - this.visR);
+      if (wpDist < 1.3) {
+        this.waypoint = null;
+      } else {
+        const wpAng = Math.atan2(this.waypoint.r + 0.5 - this.visR, this.waypoint.c + 0.5 - this.visC);
+        const rel = this.normalizeAngle(wpAng - normYaw);
+        const arrow = Math.abs(rel) < 0.35 ? '⬆ 正前方' : rel > 0 ? '➡ 右轉' : '⬅ 左轉';
+        wpHint = ` · 🎯 ${this.waypoint.label} ${arrow} ${wpDist.toFixed(0)}步`;
+      }
+    }
+
     ctx.save();
-    const badgeLabel = `👁 ${room?.label || actDef?.title || '園區'} · ${dirInfo.label}（可滑動轉頭換角）`;
+    const badgeLabel = `👁 ${room?.label || actDef?.title || '園區'} · ${dirInfo.label} (${deg}°)${wpHint}`;
     ctx.font = '800 12px "Noto Sans TC", sans-serif';
-    const bw = Math.min(W - 154, ctx.measureText(badgeLabel).width + 20);
-    ctx.fillStyle = 'rgba(24, 26, 32, 0.82)';
+    const bw = Math.min(W - 156, ctx.measureText(badgeLabel).width + 20);
+    ctx.fillStyle = 'rgba(24, 26, 32, 0.84)';
     this.roundRect(ctx, 12, 10, bw, 34, 10);
     ctx.fill();
     ctx.fillStyle = '#F4C84C';
@@ -483,14 +630,13 @@ export class FirstPersonEngine {
     ctx.fillText(badgeLabel, 22, 27, bw - 18);
     ctx.restore();
 
-    // 4. 右上 Google Maps 迷你方向雷達小地圖
     if (this.showMiniMap && actDef) {
       this.drawMiniRadar(ctx, W, state, actDef, me);
     }
 
-    // 5. 正中央 Minecraft 準星 (Crosshair) 與鎖定互動目標框
+    // 8. 準星與前景鎖定目標條
     const cx = W / 2;
-    const cy = H * 0.52;
+    const cy = H * 0.5;
     ctx.save();
     ctx.strokeStyle = bestTarget ? '#F4C84C' : 'rgba(255, 255, 255, 0.92)';
     ctx.lineWidth = bestTarget ? 2.8 : 2.2;
@@ -525,10 +671,10 @@ export class FirstPersonEngine {
 
   getCompassSector(yaw) {
     const deg = ((Math.round((yaw * 180) / Math.PI) % 360) + 360) % 360;
-    if (deg >= 315 || deg < 45) return { key: 'east', label: '面東 E', centerRad: 0 };
-    if (deg >= 45 && deg < 135) return { key: 'south', label: '面南 S', centerRad: Math.PI / 2 };
-    if (deg >= 135 && deg < 225) return { key: 'west', label: '面西 W', centerRad: Math.PI };
-    return { key: 'north', label: '面北 N', centerRad: -Math.PI / 2 };
+    if (deg >= 315 || deg < 45) return { key: 'east', label: '朝東 E', centerRad: 0 };
+    if (deg >= 45 && deg < 135) return { key: 'south', label: '朝南 S', centerRad: Math.PI / 2 };
+    if (deg >= 135 && deg < 225) return { key: 'west', label: '朝西 W', centerRad: Math.PI };
+    return { key: 'north', label: '朝北 N', centerRad: -Math.PI / 2 };
   }
 
   getCompassLabel(yaw) {
@@ -554,18 +700,18 @@ export class FirstPersonEngine {
   }
 
   drawMiniRadar(ctx, W, state, actDef, me) {
-    const mw = 128;
-    const mh = 68;
+    const mw = 134;
+    const mh = 72;
     const mx = W - mw - 10;
     const my = 10;
     const sx = mw / GRID.COLS;
     const sy = mh / GRID.ROWS;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(24, 26, 32, 0.84)';
+    ctx.fillStyle = 'rgba(20, 23, 30, 0.88)';
     this.roundRect(ctx, mx, my, mw, mh, 10);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(244, 200, 76, 0.7)';
+    ctx.strokeStyle = 'rgba(244, 200, 76, 0.72)';
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
@@ -585,6 +731,16 @@ export class FirstPersonEngine {
       ctx.fill();
     }
 
+    // 自動同步繪製全班每位同事在雷達上的位置（免手動傳定位就找得到人！）
+    for (const pl of state.players || []) {
+      if (pl.uid === me.uid) continue;
+      const roleCol = ROLES[pl.role]?.color || '#82A391';
+      ctx.fillStyle = pl.status === 'sleeping' ? 'rgba(180,180,180,0.55)' : roleCol;
+      ctx.beginPath();
+      ctx.arc(mx + (pl.c + 0.5) * sx, my + (pl.r + 0.5) * sy, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     for (const pin of state.locationPins || []) {
       if (pin.act !== state.act || Date.now() - pin.at > 65_000) continue;
       ctx.fillStyle = '#D95446';
@@ -593,9 +749,26 @@ export class FirstPersonEngine {
       ctx.fill();
     }
 
-    // 自己位置與視野錐
-    const px = mx + (this.visC) * sx;
-    const py = my + (this.visR) * sy;
+    const px = mx + this.visC * sx;
+    const py = my + this.visR * sy;
+
+    if (this.waypoint) {
+      const wx = mx + (this.waypoint.c + 0.5) * sx;
+      const wy = my + (this.waypoint.r + 0.5) * sy;
+      ctx.strokeStyle = 'rgba(67, 140, 200, 0.85)';
+      ctx.setLineDash([3, 3]);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(wx, wy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#438CC8';
+      ctx.beginPath();
+      ctx.arc(wx, wy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(this.yaw);

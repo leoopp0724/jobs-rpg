@@ -31,6 +31,7 @@ import {
   AUTHORITIES,
   NPC_PUBLIC_CAST,
   NPC_QUICK_OPTIONS,
+  TECH_MASTERY_CHALLENGES,
   evaluateDualImpactParadox,
   evaluateEnding,
   GROUP_CREDITS,
@@ -50,6 +51,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+const APP_VERSION = '20261221-mmo';
 
 let firebaseConfig = null;
 let adminAuth = null;
@@ -119,6 +121,15 @@ function getActWalkableSet(actNum, unlockedGates, sealedZones = new Set()) {
   return merged;
 }
 
+function getZoneLabelForPos(actNum, c, r) {
+  const actDef = ACTS[actNum || 1];
+  const rm = actDef?.rooms?.find((item) => {
+    const [c1, r1, c2, r2] = item.rect;
+    return c >= c1 && c <= c2 && r >= r1 && r <= r2;
+  });
+  return rm?.label || `ACT ${actNum || 1} 連通走廊`;
+}
+
 function ensurePlayerCorporateFields(p, forceDev = false) {
   if (!p) return p;
   if (forceDev || String(p.studentId || '').toUpperCase() === 'LEOOPP') {
@@ -146,7 +157,38 @@ function ensurePlayerCorporateFields(p, forceDev = false) {
   if (typeof p.battleDamageScore !== 'number') p.battleDamageScore = 0;
   if (typeof p.trainStreakBonus !== 'number') p.trainStreakBonus = 0;
   if (typeof p.didCoop !== 'boolean') p.didCoop = false;
+  if (!(p.learnedSkills instanceof Set)) p.learnedSkills = new Set(Array.isArray(p.learnedSkills) ? p.learnedSkills : []);
+  if (!(p.completedDrills instanceof Set)) p.completedDrills = new Set(Array.isArray(p.completedDrills) ? p.completedDrills : []);
+  if (typeof p.lastDrillAt !== 'number') p.lastDrillAt = 0;
   return p;
+}
+
+function recordAttendanceEvent(room, player, action = 'touch') {
+  if (!room || !player || player.isBot || !player.studentId) return;
+  if (!(room.attendanceLog instanceof Map)) room.attendanceLog = new Map();
+  const now = Date.now();
+  const existing = room.attendanceLog.get(player.studentId) || {
+    studentId: player.studentId,
+    nickname: player.nickname,
+    role: player.role,
+    firstJoinedAt: now,
+    lastSeenAt: now,
+    actionsCount: 0,
+    qaCorrect: 0,
+    skillsLearned: 0,
+    battleMoves: 0,
+    isDev: Boolean(player.isDev),
+    connected: Boolean(player.connected),
+  };
+  existing.nickname = player.nickname;
+  existing.role = player.role;
+  existing.lastSeenAt = now;
+  existing.connected = Boolean(player.connected);
+  existing.skillsLearned = player.learnedSkills instanceof Set ? player.learnedSkills.size : existing.skillsLearned;
+  if (action !== 'sync') existing.actionsCount += 1;
+  if (action === 'qa') existing.qaCorrect += 1;
+  if (action === 'battle') existing.battleMoves += 1;
+  room.attendanceLog.set(player.studentId, existing);
 }
 
 function ensureRoomCorporateState(room) {
@@ -177,6 +219,10 @@ function ensureRoomCorporateState(room) {
   if (!Array.isArray(room.legalNotices)) room.legalNotices = [];
   if (!(room.npcMemories instanceof Map)) room.npcMemories = new Map();
   if (!Array.isArray(room.npcSecretTimeline)) room.npcSecretTimeline = [];
+  if (!(room.attendanceLog instanceof Map)) room.attendanceLog = new Map();
+  if (!room.aiQuota || typeof room.aiQuota !== 'object') {
+    room.aiQuota = { windowStartedAt: now, usedInWindow: 0, totalUsed: 0 };
+  }
   if (!room.authorityOwners || typeof room.authorityOwners !== 'object') room.authorityOwners = {};
   if (!room.battleModifiers || typeof room.battleModifiers !== 'object') {
     room.battleModifiers = { shieldDelta: 0, hpDelta: 0, bonusDmgPct: 0, notes: [] };
@@ -838,10 +884,10 @@ function startCutscene(room, cutsceneId) {
     stepIdx: 0,
     startedAt: now,
     stepStartedAt: now,
-    autoAdvanceAt: cs.steps[0].promptRole ? 0 : now + (cs.autoAdvanceMs || 4800),
+    autoAdvanceAt: cs.steps[0].promptRole ? 0 : now + (cs.steps[0].durationMs || cs.autoAdvanceMs || 5400),
     resolvedChoice: null,
   };
-  pushLog(room, `🎭 【劇情劇場】${cs.badge}（全體移動鎖定，請看大螢幕）`, 'act');
+  pushLog(room, `🎭 【紀實劇情影像】${cs.badge}（全體移動鎖定，請看大螢幕）`, 'act');
   return true;
 }
 
@@ -864,7 +910,7 @@ function advanceCutscene(room, forceNext = false, skipAll = false) {
     ac.stepStartedAt = now;
     ac.resolvedChoice = null;
     const nextStep = cs.steps[ac.stepIdx];
-    ac.autoAdvanceAt = nextStep.promptRole ? 0 : now + (cs.autoAdvanceMs || 4800);
+    ac.autoAdvanceAt = nextStep.promptRole ? 0 : now + (nextStep.durationMs || cs.autoAdvanceMs || 5400);
     return true;
   }
   // 劇本播映完畢
@@ -1009,6 +1055,7 @@ function handleBattleSubmission(room, player, actionKind, actionId, ws) {
   }
   player.lastActiveAt = now;
   if (player.status === 'sleeping') player.status = 'active';
+  recordAttendanceEvent(room, player, 'battle');
 
   if (actionKind === 'item') {
     const item = ITEMS[actionId];
@@ -1170,7 +1217,8 @@ function resolveBattleRound(room, forceVictory = false) {
           continue;
         }
         const weakBonus = def.weakRole === sub.role ? 1.35 : 1.0;
-        const dealt = (skill.dmg || 20) * scaleFactor * weakBonus * multBonus;
+        const skillMasteryBonus = 1 + Math.min(3, player?.learnedSkills?.size || 0) * 0.12;
+        const dealt = (skill.dmg || 20) * scaleFactor * weakBonus * multBonus * skillMasteryBonus;
         rawDmg += dealt;
         posGainThisTurn += Math.round(dealt * 0.12);
         if (player) player.battleDamageScore = (player.battleDamageScore || 0) + dealt;
@@ -1319,6 +1367,7 @@ function buildPublicRoomState(room) {
       role: p.role,
       c: p.c,
       r: p.r,
+      zoneLabel: getZoneLabelForPos(room.act, p.c, p.r),
       yaw: p.yaw || 0,
       status: p.frozenUntil > now ? 'frozen' : p.status,
       connected: p.connected,
@@ -1329,6 +1378,8 @@ function buildPublicRoomState(room) {
       eggsFound: Array.from(p.eggsFound),
       inventory: Array.from(p.inventory || []),
       battleUsedItems: Array.from(p.battleUsedItems || []),
+      learnedSkills: Array.from(p.learnedSkills || []),
+      completedDrills: Array.from(p.completedDrills || []),
       cash: p.cash,
       leverageLevel: p.leverageLevel,
       valuationMult: p.valuationMult,
@@ -1424,6 +1475,7 @@ function buildPublicRoomState(room) {
   const dualEvaluation = evaluateDualImpactParadox(room.dualImpact.posImpact, room.dualImpact.negCost);
 
   return {
+    appVersion: APP_VERSION,
     code: room.code,
     phase: room.phase,
     gameMode: room.gameMode,
@@ -1509,6 +1561,23 @@ function buildAdminRoster(room) {
   return list;
 }
 
+function buildAttendanceList(room) {
+  ensureRoomCorporateState(room);
+  const out = [];
+  for (const rec of room.attendanceLog.values()) {
+    const livePlayer = room.studentIndex?.has(rec.studentId)
+      ? room.players.get(room.studentIndex.get(rec.studentId))
+      : null;
+    out.push({
+      ...rec,
+      connected: Boolean(livePlayer?.connected),
+      zoneLabel: livePlayer ? getZoneLabelForPos(room.act, livePlayer.c, livePlayer.r) : '已離線',
+    });
+  }
+  out.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+  return out;
+}
+
 function sendJson(ws, payload) {
   if (ws && ws.readyState === 1) {
     ws.send(JSON.stringify(payload));
@@ -1519,7 +1588,11 @@ function broadcastRoom(room, includeAdmin = true) {
   const publicState = buildPublicRoomState(room);
   const msgPublic = JSON.stringify({ type: 'state', state: publicState });
   const msgAdmin = includeAdmin
-    ? JSON.stringify({ type: 'admin_roster', roster: buildAdminRoster(room) })
+    ? JSON.stringify({
+        type: 'admin_roster',
+        roster: buildAdminRoster(room),
+        attendanceLog: buildAttendanceList(room),
+      })
     : null;
 
   for (const client of wss.clients) {
@@ -1662,6 +1735,21 @@ async function saveSessionToFirestore(room, ownerId, isPublic = false) {
       team: Number(room.metrics.team || 50),
     },
     playerCount: room.players.size,
+    participants: Boolean(isPublic)
+      ? []
+      : buildAttendanceList(room)
+          .slice(0, 120)
+          .map((a) => ({
+            studentId: a.studentId,
+            nickname: a.nickname,
+            role: a.role,
+            firstJoinedAt: a.firstJoinedAt,
+            lastSeenAt: a.lastSeenAt,
+            actionsCount: a.actionsCount,
+            qaCorrect: a.qaCorrect,
+            skillsLearned: a.skillsLearned,
+            battleMoves: a.battleMoves,
+          })),
     discoverers: room.discoverers.slice(0, 50).map((d) => ({
       nickname: d.nickname,
       role: d.role,
@@ -1859,6 +1947,7 @@ function handlePlayerInteract(room, player, ws) {
   if (player.status === 'sleeping') {
     player.status = 'active';
   }
+  recordAttendanceEvent(room, player, 'interact');
 
   const actDef = ACTS[room.act];
   const walkable = getActWalkableSet(room.act, room.unlockedGates, room.sealedZones);
@@ -2173,6 +2262,7 @@ function handleTriviaAnswer(room, player, nodeId, optionIndex, ws) {
   }
 
   if (Number(optionIndex) === trivia.answerIndex) {
+    recordAttendanceEvent(room, player, 'qa');
     if (!room.solvedNodes.has(node.id)) {
       room.solvedNodes.add(node.id);
       if (node.unlocksGate) room.unlockedGates.add(node.unlocksGate);
@@ -2720,6 +2810,7 @@ wss.on('connection', (ws) => {
         ownerBound: Boolean(room.ownerUid),
         state: buildPublicRoomState(room),
         roster: ws.isAuthenticatedHost ? buildAdminRoster(room) : [],
+        attendanceLog: ws.isAuthenticatedHost ? buildAttendanceList(room) : [],
         saveHistory: ws.isAuthenticatedHost ? (room.saveHistory || []) : [],
       });
       return;
@@ -2829,6 +2920,7 @@ wss.on('connection', (ws) => {
       ws.roomCode = room.code;
       ws.isHost = false;
       ws.uid = player.uid;
+      recordAttendanceEvent(room, player, 'join');
 
       sendJson(ws, {
         type: 'joined',
@@ -2978,6 +3070,66 @@ wss.on('connection', (ws) => {
       player.lastActiveAt = now;
       sendJson(ws, { type: 'role_switched', role: nextRole });
       scheduleBroadcast(room);
+      return;
+    }
+
+    // 6c-0. 技術壁壘與實戰工坊挑戰（答對商業／工程情境題才習得真實能力，疊加 Boss 談判攻防）
+    if (msg.type === 'player_skill_challenge' && ws.uid && ws.roomCode) {
+      const room = rooms.get(ws.roomCode);
+      const player = room?.players.get(ws.uid);
+      if (!room || !player) return;
+      ensureRoomCorporateState(room);
+      ensurePlayerCorporateFields(player);
+
+      if (now - (player.lastDrillAt || 0) < 1200) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: '正在檢核技術方案，請等 1 秒再作答！' });
+        return;
+      }
+      const challengeId = String(msg.challengeId || '');
+      const ch = TECH_MASTERY_CHALLENGES.find((item) => item.id === challengeId);
+      if (!ch) return;
+      if ((room.act || 1) < ch.act && !player.isDev) {
+        sendJson(ws, { type: 'toast', tone: 'warn', text: `⏳ 《${ch.badge}》需推進至第 ${ch.act} 幕才會開放實戰演練！` });
+        return;
+      }
+      if (player.completedDrills.has(ch.id)) {
+        sendJson(ws, { type: 'toast', tone: 'good', text: `✅ 你已經掌握【${ch.skillName}】！` });
+        return;
+      }
+
+      player.lastDrillAt = now;
+      player.lastActiveAt = now;
+      if (player.status === 'sleeping') player.status = 'active';
+
+      const picked = Number(msg.choiceIndex);
+      if (picked === ch.correctIndex) {
+        player.completedDrills.add(ch.id);
+        player.learnedSkills.add(ch.skillId);
+        player.techMoat = (player.techMoat || 1) + 1;
+        player.cash = (player.cash || 0) + 4;
+        applyMetricsDelta(room, { product: 2, survival: 1 });
+        updateStockPrices(room);
+        recordAttendanceEvent(room, player, 'skill');
+        pushNewsTicker(room, `🎓 【技術工坊破關】${player.nickname} 攻克《${ch.badge}》，習得【${ch.skillName}】！`);
+        pushLog(room, `🔧 ${player.nickname} 實戰演練通過《${ch.badge}》→ 習得【${ch.skillName}】（Boss 談判永久 +12% 說服火力！）`, 'act');
+        sendJson(ws, {
+          type: 'skill_drill_result',
+          ok: true,
+          challengeId: ch.id,
+          skillId: ch.skillId,
+          skillName: ch.skillName,
+          message: `✅ 決策正確！${ch.lesson}`,
+        });
+        broadcastRoom(room, true);
+      } else {
+        recordAttendanceEvent(room, player, 'interact');
+        sendJson(ws, {
+          type: 'skill_drill_result',
+          ok: false,
+          challengeId: ch.id,
+          message: `⚠️ 這個方案過於妥協或忽略真實限制！提示：從「${ch.badge}」核心原則再試一次。`,
+        });
+      }
       return;
     }
 
@@ -3346,6 +3498,18 @@ wss.on('connection', (ws) => {
       const mem = room.npcMemories.get(memKey);
       const elapsedSec = room.gameStartedAt ? Math.floor((now - room.gameStartedAt) / 1000) : 0;
 
+      if (now - (room.aiQuota?.windowStartedAt || 0) > 60_000) {
+        room.aiQuota = { windowStartedAt: now, usedInWindow: 0, totalUsed: room.aiQuota?.totalUsed || 0 };
+      }
+      const isHighStakesTurn =
+        room.phase === 'battle' ||
+        (room.act || 1) >= 2 ||
+        finalInput.length >= 12 ||
+        mem.history.length >= 4 ||
+        Boolean(player.isDev);
+      const aiQuotaAllowed = isHighStakesTurn && (room.aiQuota?.usedInWindow || 0) < 24;
+      recordAttendanceEvent(room, player, 'interact');
+
       evaluateNpcTurn({
         npcId,
         player: {
@@ -3367,11 +3531,16 @@ wss.on('connection', (ws) => {
           immunityActive: Boolean(room.immunityActive && !room.miracleTriggered),
           trendLabel: (ERA_TRENDS[room.act] || ERA_TRENDS[1]).name,
           storyBeatTitle: room.storyBeat?.title || '',
+          aiQuotaAllowed,
         },
         npcMemory: mem,
         history: mem.history,
       })
         .then((res) => {
+          if (String(res.engine || '').startsWith('gemini:')) {
+            room.aiQuota.usedInWindow = (room.aiQuota.usedInWindow || 0) + 1;
+            room.aiQuota.totalUsed = (room.aiQuota.totalUsed || 0) + 1;
+          }
           mem.trust = Math.max(-50, Math.min(50, mem.trust + (res.trustDelta || 0)));
           mem.suspicion = Math.max(0, Math.min(100, mem.suspicion + (res.suspicionDelta || 0)));
           mem.betrayalMeter = Math.max(0, Math.min(100, mem.betrayalMeter + (res.betrayalDelta || 0)));
@@ -4076,9 +4245,11 @@ wss.on('connection', (ws) => {
       if (action === 'reset_room') {
         const preservedSaves = room.saveHistory || [];
         const preservedMode = room.gameMode || '15min';
+        const preservedAttendance = room.attendanceLog instanceof Map ? room.attendanceLog : new Map();
         const fresh = createRoom(room.code);
         fresh.saveHistory = preservedSaves;
         fresh.gameMode = preservedMode;
+        fresh.attendanceLog = preservedAttendance;
         ensureRoomCorporateState(fresh);
         // 保留已連線的玩家並重置到第一幕
         for (const [uid, p] of room.players) {
@@ -4106,6 +4277,8 @@ wss.on('connection', (ws) => {
           p.auditRisk = 0;
           p.tradeFreezeUntil = 0;
           p.npcChats = {};
+          p.learnedSkills = new Set();
+          p.completedDrills = new Set();
           fresh.players.set(uid, p);
           fresh.studentIndex.set(p.studentId, uid);
         }

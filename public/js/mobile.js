@@ -146,9 +146,23 @@ function handleServerMessage(msg) {
   }
 
   if (msg.type === 'state') {
+    const prev = latestState;
     const prevAct = latestState?.act;
     const prevPhase = latestState?.phase;
     latestState = msg.state;
+    const expectedVer = '20261221-mmo';
+    if (latestState?.appVersion && latestState.appVersion !== expectedVer) {
+      if (sessionStorage.getItem('jobs_reloaded_ver') !== latestState.appVersion) {
+        sessionStorage.setItem('jobs_reloaded_ver', latestState.appVersion);
+        showToast('🔄 偵測到新版課程介面，正在為你自動刷新…', 'info');
+        setTimeout(() => {
+          const u = new URL(location.href);
+          u.searchParams.set('_v', latestState.appVersion);
+          location.replace(u.toString());
+        }, 650);
+        return;
+      }
+    }
     const beat = latestState.storyBeat;
     const isNewBeat = Boolean(beat?.id && beat.id !== lastBeatIdSeen);
     if (isNewBeat) lastBeatIdSeen = beat.id;
@@ -1084,8 +1098,8 @@ setInterval(() => {
   if (latestState?.phase === 'battle' && me) renderBattlePanel(me);
 }, 1000);
 
-// 載入 V4 第一人稱實景＋Minecraft PE 操控＋AI NPC 博弈＋企業定位訊息系統＋leoopp 測試中心
-import('./mobile-v4.js')
+// 載入 V4 第一人稱實景＋Minecraft PE 操控＋AI NPC 博弈＋自動團隊雷達＋實戰工坊
+import('./mobile-v4.js?v=20261221c')
   .then(({ initMobileV4 }) => {
     v4Controller = initMobileV4({
       getClient: () => client,

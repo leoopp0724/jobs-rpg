@@ -32,6 +32,13 @@
         <button id="btnFullscreen" class="btn">⛶ 全螢幕投影</button>
         <button id="btnCopyUrl" class="btn"><img class="ui-icon-sm" src="/assets/icons/iphone_prototype.png" alt="" /> 複製手機進房網址</button>
         <button id="btnMuteSpeakers" class="btn">🔊 音效：開</button>
+        <select id="selBgmStyle" class="btn" title="背景音樂氣氛" style="padding:5px 8px;">
+          <option value="cinema">🎼 配樂：紀錄片史詩交響</option>
+          <option value="minimal">🎹 配樂：極簡專注鍵盤</option>
+          <option value="off">🔇 配樂：關閉背景音樂</option>
+        </select>
+        <button id="btnLoadCustomBgm" class="btn" title="匯入自己的 .mp3/.wav 背景音樂，還會自動混進錄影！">🎵 匯入音樂</button>
+        <input id="inCustomBgmFile" type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg" class="hidden" />
         <button id="btnOpenSaves" class="btn"><img class="ui-icon-sm" src="/assets/icons/ui_savebook.png" alt="" /> 存檔／讀檔 (<span id="saveCountBadge">0</span>)</button>
         <button id="btnNewRoom" class="btn">🆕 開新房間</button>
         <button id="btnToggleSidebar" class="btn btn-blue">⚙ 隱形控制面板</button>
@@ -160,6 +167,15 @@
           <input id="rosterSearch" class="input-text" type="search" placeholder="搜尋 4 字暱稱或學號…" />
           <div id="rosterList" class="roster-list"></div>
         </div>
+
+        <div class="panel-section">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+            <h2 style="margin:0;">📋 出席／上線學號紀錄檔（<span id="attendanceCount">0</span>）</h2>
+            <button id="btnExportAttendanceCsv" class="btn btn-sm btn-sage">⬇ 匯出點名 CSV</button>
+          </div>
+          <p class="muted" style="font-size:0.74rem;">完整學號與操作軌跡僅主持人控制台與私人存檔可見，絕對不會出現於投影畫面與錄影影片。</p>
+          <div id="attendanceList" class="roster-list" style="max-height:220px; overflow-y:auto;"></div>
+        </div>
       </aside>
     </main>
   </div>
@@ -192,6 +208,6 @@
     </div>
   </div>
 
-  <script type="module" src="/js/host.js"></script>
+  <script type="module" src="/js/host.js?v=20261221c"></script>
 </body>
 </html>

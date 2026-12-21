@@ -37,6 +37,7 @@ recFormatInfo.textContent = `錄影編碼：${detectedFmt.mimeType || '瀏覽器
 
 let latestState = null;
 let latestRoster = [];
+let latestAttendance = [];
 let hostKey = localStorage.getItem(`jobs_host_key_${ROOM_CODE}`) || sessionStorage.getItem(`jobs_host_key_${ROOM_CODE}`) || '';
 let isAuthenticatedHost = true;
 let lastActSeen = 1;
@@ -52,6 +53,13 @@ let currentHostUser = null;
 let currentIdToken = '';
 let saveAsPublic = false;
 let sessionsUnsub = null;
+
+function phaseToMood(phase) {
+  if (phase === 'cutscene') return 'cutscene';
+  if (phase === 'battle') return 'battle';
+  if (phase === 'ended') return 'ending';
+  return 'explore';
+}
 
 function formatBytes(b) {
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(0)} KB`;
@@ -153,6 +161,7 @@ const client = new RealtimeClient({
       if (lockBanner) lockBanner.style.display = isAuthenticatedHost ? 'none' : 'flex';
       latestState = msg.state;
       latestRoster = msg.roster || [];
+      latestAttendance = msg.attendanceLog || [];
       renderer.setState(latestState);
       lastActSeen = latestState.act;
       lastPhaseSeen = latestState.phase;
@@ -163,6 +172,7 @@ const client = new RealtimeClient({
         }
       }
       renderRoster();
+      renderAttendanceLog();
       updateAdminButtons();
       return;
     }
@@ -193,7 +203,7 @@ const client = new RealtimeClient({
           lastActSeen = latestState.act;
           lastPhaseSeen = latestState.phase;
           lastBeatIdSeen = beat.id;
-          audio.startBgm(latestState.act);
+          audio.startBgm(latestState.act, phaseToMood(latestState.phase));
           if (recorder.recording) {
             const hold = latestState.phase === 'voting' || latestState.phase === 'act_complete' || latestState.phase === 'ended';
             recorder.setPhaseHold(hold, beat.title);
@@ -205,7 +215,7 @@ const client = new RealtimeClient({
 
         if (latestState.act !== lastActSeen) {
           lastActSeen = latestState.act;
-          audio.startBgm(latestState.act);
+          audio.startBgm(latestState.act, phaseToMood(latestState.phase));
           audio.playSfx('act');
           if (recorder.recording) {
             recorder.setPhaseHold(false, `第${latestState.act}幕開場`);
@@ -215,10 +225,12 @@ const client = new RealtimeClient({
         if (latestState.phase !== lastPhaseSeen) {
           lastPhaseSeen = latestState.phase;
           if (latestState.phase === 'cutscene') {
+            audio.startBgm(latestState.act, 'cutscene');
             audio.playSfx('talk');
-            recorder.setPhaseHold(false, latestState.activeCutscene?.badge || '劇情劇場演出');
+            recorder.setPhaseHold(false, latestState.activeCutscene?.badge || '紀實劇情影像');
             recorder.captureStoryBeat(6000, latestState.activeCutscene?.badge || '劇情對話');
           } else if (latestState.phase === 'battle') {
+            audio.startBgm(latestState.act, 'battle');
             audio.playSfx('battle');
             recorder.setPhaseHold(false, latestState.activeBattle?.bossName || '談判攻防戰');
             recorder.captureStoryBeat(6000, latestState.activeBattle?.bossName || '談判對戰開始');
@@ -228,8 +240,10 @@ const client = new RealtimeClient({
           } else if (latestState.phase === 'act_complete') {
             recorder.setPhaseHold(true, '本幕結果出爐');
           } else if (latestState.phase === 'playing') {
+            audio.startBgm(latestState.act, 'explore');
             recorder.setPhaseHold(false, `第${latestState.act}幕開場`);
           } else if (latestState.phase === 'ended') {
+            audio.startBgm(latestState.act, 'ending');
             audio.playSfx('ending');
             recorder.setPhaseHold(true, '企管三維復盤結局');
             if (recorder.recording) {
@@ -297,6 +311,10 @@ const client = new RealtimeClient({
 
     if (msg.type === 'admin_roster') {
       latestRoster = msg.roster || [];
+      if (Array.isArray(msg.attendanceLog)) {
+        latestAttendance = msg.attendanceLog;
+        renderAttendanceLog();
+      }
       renderRoster();
     }
   },
@@ -498,6 +516,97 @@ function renderRoster() {
   }
 }
 
+function formatShortTime(ts) {
+  if (!ts) return '-';
+  try {
+    return new Date(ts).toLocaleTimeString('zh-TW', {
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return '-';
+  }
+}
+
+function renderAttendanceLog() {
+  const listEl = document.getElementById('attendanceList');
+  const countEl = document.getElementById('attendanceCount');
+  if (!listEl || !countEl) return;
+
+  countEl.textContent = String(latestAttendance.length);
+  if (latestAttendance.length === 0) {
+    listEl.innerHTML = `<div style="font-size:0.78rem;color:var(--ink-muted);padding:8px 0;">尚無實名進房紀錄；有同學掃碼輸入學號進房後即會自動累計。</div>`;
+    return;
+  }
+
+  const rows = latestAttendance
+    .slice()
+    .sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+
+  listEl.innerHTML = '';
+  for (const a of rows) {
+    const role = ROLES[a.role] || {};
+    const row = document.createElement('div');
+    row.className = 'roster-card';
+    row.style.padding = '7px 9px';
+    row.innerHTML = `
+      <div class="roster-head">
+        <div class="roster-meta">
+          <span class="role-dot" style="background:${escapeHtml(role.color || '#4A7B9D')};"></span>
+          <strong class="mono">${escapeHtml(a.studentId)}</strong>
+          <span>${escapeHtml(a.nickname)}${a.isDev ? ' 🛠️' : ''}</span>
+          <span class="status-tag">${escapeHtml(role.shortTag || a.role || '')}</span>
+        </div>
+        <span class="status-tag">${a.connected ? '🟢 在線' : '⚪ 離線'}</span>
+      </div>
+      <div style="font-size:0.71rem;color:var(--ink-muted);margin-top:3px;line-height:1.4;">
+        進房 ${formatShortTime(a.firstJoinedAt)} · 最後 ${formatShortTime(a.lastSeenAt)} ｜
+        操作 <strong>${a.actionsCount || 0}</strong> · 快答 <strong>${a.qaCorrect || 0}</strong> · 技能 <strong>${a.skillsLearned || 0}</strong> · Boss招 <strong>${a.battleMoves || 0}</strong>
+      </div>
+    `;
+    listEl.appendChild(row);
+  }
+}
+
+function exportAttendanceCsv() {
+  if (!latestAttendance.length) {
+    showSaveNotice('⚠️ 目前尚無學生學號出席紀錄可匯出！');
+    return;
+  }
+  const csvCell = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const headers = ['學號', '短暱稱', '職能', '互動次數', '快問快答通過', '習得實戰技能', '談判對戰出招', '首次進房', '最後活躍', '目前在線'];
+  const lines = [headers.map(csvCell).join(',')];
+  for (const a of latestAttendance) {
+    const roleName = ROLES[a.role]?.name || a.role || '';
+    lines.push(
+      [
+        a.studentId,
+        a.nickname,
+        roleName,
+        a.actionsCount || 0,
+        a.qaCorrect || 0,
+        a.skillsLearned || 0,
+        a.battleMoves || 0,
+        formatShortTime(a.firstJoinedAt),
+        formatShortTime(a.lastSeenAt),
+        a.connected ? '是' : '否',
+      ]
+        .map(csvCell)
+        .join(',')
+    );
+  }
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const aTag = document.createElement('a');
+  aTag.href = URL.createObjectURL(blob);
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  aTag.download = `${ROOM_CODE}_學生上線學號紀錄_${stamp}.csv`;
+  aTag.click();
+  setTimeout(() => URL.revokeObjectURL(aTag.href), 1500);
+  showSaveNotice(`📋 已匯出 ${latestAttendance.length} 位同學的上線學號 CSV 紀錄檔！`);
+}
+
 function escapeHtml(s) {
   return String(s || '').replace(/[&<>"']/g, (m) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -614,6 +723,33 @@ document.getElementById('btnBannerNewRoom')?.addEventListener('click', createAnd
 document.getElementById('btnMuteSpeakers').addEventListener('click', (e) => {
   audio.setSpeakerMute(!audio.mutedSpeakers);
   e.currentTarget.textContent = audio.mutedSpeakers ? '🔇 喇叭靜音（錄影仍有聲）' : '🔊 音效：開';
+});
+
+document.getElementById('selBgmStyle')?.addEventListener('change', (e) => {
+  audio.ensureInit();
+  audio.setBgmStyle(e.target.value);
+  const label = e.target.options[e.target.selectedIndex]?.textContent || e.target.value;
+  showSaveNotice(`🎼 背景配樂已切換：${label}`);
+});
+
+document.getElementById('btnLoadCustomBgm')?.addEventListener('click', () => {
+  document.getElementById('inCustomBgmFile')?.click();
+});
+
+document.getElementById('inCustomBgmFile')?.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const trackName = audio.loadCustomMusicFile(file);
+  if (trackName) {
+    showSaveNotice(`🎵 已載入自訂背景音樂《${trackName}》（會同步混音進錄影影片）`);
+  } else {
+    showSaveNotice('⚠️ 無法載入該音訊檔案，請改用常見的 .mp3 或 .wav 格式');
+  }
+  e.target.value = '';
+});
+
+document.getElementById('btnExportAttendanceCsv')?.addEventListener('click', () => {
+  exportAttendanceCsv();
 });
 
 document.getElementById('btnToggleSidebar').addEventListener('click', () => {

@@ -8,6 +8,7 @@ import {
   CORPORATE_LAWS,
   AUTHORITIES,
   NPC_PUBLIC_CAST,
+  TECH_MASTERY_CHALLENGES,
   getNpcQuickPrompts,
 } from './game-data.js';
 import { FirstPersonEngine } from './mobile-fp.js';
@@ -33,6 +34,8 @@ export function initMobileV4(ctxHooks) {
   let devSecrets = [];
   let npcChatsLocal = {};
   let lastTrainBanner = '';
+  let lastSkillBanner = '';
+  let selectedTechChallengeId = '';
 
   // 自動補助 leoopp 登入暱稱
   const studentIn = document.getElementById('inStudentId');
@@ -59,33 +62,30 @@ export function initMobileV4(ctxHooks) {
       : '全部功能如何串接主線劇情？';
     bodyEl.textContent =
       '【核心流程】全班分成硬體／設計／商策／治理四個部門，走過 1976車庫 ➔ 1986流亡與微軟談判 ➔ 2007iPhone與創新悖論審判！\n\n' +
-      '1. 地圖與第一人稱探索：滑動上方畫面可環顧同一個房間的東南西北「不同角度插畫」，跟著下方導航撿道具、答寶箱、站光圈集氣就能解開大門。\n' +
-      '2. 🗣️ NPC 談判：Woz、Sculley、Rock、Gates、Ive 各自握有籌碼與「隱藏陰暗面」。跟 Woz／Ive 談妥能補強技術壁壘與下場 Boss 戰火力；跟 Sculley 鬧翻則會讓董事會帶上更厚的防禦盾，誰撒謊將於結局黑箱大公開！\n' +
-      '3. 📈 槓桿、股市與協作：提升「商業槓桿」直接放大 Boss 談判說服倍率；買 AAPL 股票能增加董事話語權且隨主線破關飆漲；第 2 幕解鎖 NeXT/Pixar 股；抓出套內線買股者能削弱對手防線。\n' +
+      '1. 360° 連續第一人稱與團隊雷達：滑動或按 ↺↻ 可連續轉動房間牆面與門閘，右上雷達自動顯示全班位置，點任何隊友即可「一鍵導航會合」。\n' +
+      '2. 🔧 技術壁壘與實戰工坊：在「技能／股市」解開實戰商業與工程題庫即可真正習得永久對戰技能（每項 +12% Boss 談判火力），不再只是點空按鈕！\n' +
+      '3. 🗣️ NPC 多輪博弈：Woz、Sculley、Rock、Gates、Ive 會接續上一句脈絡對話，並悄悄決定下場 Boss 的護盾與我方增傷，結局黑箱解密誰在背後說謊。\n' +
       (me?.isDev
-        ? '\n【🛠️ 你目前是測試帳號 (leoopp)】你的主線劇情和一般同學「完全相同」，只差在起始多給 $120M 本金、看得見所有職能支線，以及多了跳幕與改數值測試鈕；想照正常劇情體驗，跟著最上方任務導航走即可！'
+        ? '\n【🛠️ 你目前是測試帳號 (leoopp)】你的主線劇情和一般同學「完全相同」，只差在起始多給 $120M 本金、看得見所有職能支線，以及多了跳幕與改數值測試鈕！'
         : '');
     modal.classList.remove('hidden');
   }
 
-  // 在手機主控區最上方掛載【Minecraft 第一人稱視窗 ＋ 操控鍵】及【V4 企業功能分頁】
   function ensureV4Dom() {
     const playSec = document.getElementById('playSection');
     const fogCard = document.getElementById('fogCard');
     if (!playSec || document.getElementById('fpViewportSection')) return;
 
-    // 1. 第一人稱實景視窗＋Minecraft PE 觸控按鍵
     const fpSec = document.createElement('div');
     fpSec.id = 'fpViewportSection';
     fpSec.className = 'card fp-viewport-section';
     fpSec.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
-        <div style="font-size:0.78rem; font-weight:800; color:var(--ink);">👁 第一人稱實景 <span style="font-weight:500; color:var(--ink-muted);">（滑動／按↺↻可換房間4種角度）</span></div>
+        <div style="font-size:0.78rem; font-weight:800; color:var(--ink);">👁 360° 第一人稱實景 <span style="font-weight:500; color:var(--ink-muted);">（滑動／按↺↻可環視牆面與同班角色）</span></div>
         <button id="btnToggleFogView" type="button" class="btn btn-sm" style="padding:3px 9px; font-size:0.7rem;">🗺 切換 5×5 平面圖</button>
       </div>
       <div class="fp-stage-wrap" id="fpStageWrap">
         <canvas id="fpCanvas" width="760" height="440" class="fp-canvas"></canvas>
-        <!-- Minecraft PE 左手半透明十字鍵 -->
         <div class="mc-dpad" id="mcDpad">
           <button type="button" class="mc-key mc-up" data-mc-fwd="1" data-mc-str="0" aria-label="前進">▲</button>
           <button type="button" class="mc-key mc-left" data-mc-fwd="0" data-mc-str="-1" aria-label="左移">◀</button>
@@ -93,14 +93,13 @@ export function initMobileV4(ctxHooks) {
           <button type="button" class="mc-key mc-right" data-mc-fwd="0" data-mc-str="1" aria-label="右移">▶</button>
           <button type="button" class="mc-key mc-down" data-mc-fwd="-1" data-mc-str="0" aria-label="後退">▼</button>
         </div>
-        <!-- Minecraft PE 右手轉頭與快捷互動按鈕 -->
         <div class="mc-right-pad">
           <div style="display:flex; gap:6px;">
             <button type="button" class="mc-turn-btn" id="btnMcTurnLeft" title="向左轉 45°">↺</button>
             <button type="button" class="mc-turn-btn" id="btnMcTurnRight" title="向右轉 45°">↻</button>
           </div>
           <button type="button" class="mc-act-btn" id="btnMcInteract">🖐 互動 / 對話</button>
-          <button type="button" class="mc-act-btn mc-pin-btn" id="btnMcQuickPin">📍 傳目前定位</button>
+          <button type="button" class="mc-act-btn mc-pin-btn" id="btnMcQuickPin">🧭 導航主線目標</button>
         </div>
       </div>
     `;
@@ -111,7 +110,6 @@ export function initMobileV4(ctxHooks) {
       playSec.prepend(fpSec);
     }
 
-    // 2. V4 本幕劇情串聯簡報 + 資產狀態列 + 分頁功能區
     const deck = document.createElement('div');
     deck.id = 'v4MobileDeck';
     deck.className = 'card v4-deck';
@@ -120,8 +118,8 @@ export function initMobileV4(ctxHooks) {
       <div id="v4CorpHud" class="v4-corp-hud"></div>
       <div class="v4-tabs" id="v4TabsBar">
         <button type="button" class="v4-tab-btn is-active" data-v4tab="npc">🗣️ NPC博弈</button>
-        <button type="button" class="v4-tab-btn" data-v4tab="msg">📍 訊息定位</button>
-        <button type="button" class="v4-tab-btn" data-v4tab="market">📈 突破股市</button>
+        <button type="button" class="v4-tab-btn" data-v4tab="msg">🧭 團隊雷達</button>
+        <button type="button" class="v4-tab-btn" data-v4tab="market">⚡ 技能／股市</button>
         <button type="button" class="v4-tab-btn hidden" id="v4TabBtnDev" data-v4tab="dev">🛠️ leoopp</button>
       </div>
       <div id="v4PanelNpc" class="v4-panel"></div>
@@ -137,7 +135,6 @@ export function initMobileV4(ctxHooks) {
       playSec.appendChild(deck);
     }
 
-    // 初始化 FirstPersonEngine
     const fpCanvas = document.getElementById('fpCanvas');
     fpEngine = new FirstPersonEngine({
       canvas: fpCanvas,
@@ -202,11 +199,26 @@ export function initMobileV4(ctxHooks) {
     document.getElementById('btnMcQuickPin')?.addEventListener('click', () => {
       const st = getState();
       const me = st?.players?.find((p) => p.uid === getMyUid());
-      const itemTxt = me?.holdingItem && ITEMS[me.holdingItem] ? `我手上有【${ITEMS[me.holdingItem].name}】，快來組裝檯會合！` : '';
-      getClient()?.send({ type: 'player_send_dm', toUid: selectedDmTarget || 'all', text: itemTxt, shareLocation: true });
-      switchTab('msg');
-      renderV4Panels(true);
-      showToast('📍 已將你目前衛星位置與主線會合座標分享給隊友！', 'good');
+      const actDef = ACTS[st?.act || 1];
+      if (!st || !me || !actDef || !fpEngine) return;
+      const solved = new Set(st.solvedNodes || []);
+      const targets = (actDef.nodes || []).filter((n) => {
+        if (solved.has(n.id)) return false;
+        if (n.missionType === 'side' && n.role !== me.role && !me.isDev) return false;
+        if (me.holdingItem && n.type === 'relay') return true;
+        if (n.type === 'pickup' && n.requiredRole && n.requiredRole !== me.role && !me.isDev) return false;
+        return n.type !== 'npc' || !solved.has(n.id);
+      });
+      targets.sort((a, b) => Math.hypot(a.c - me.c, a.r - me.r) - Math.hypot(b.c - me.c, b.r - me.r));
+      const pick = (me.holdingItem ? targets.find((n) => n.type === 'relay') : null) || targets[0];
+      if (!pick) {
+        showToast('🎉 本幕主要現場目標均已解鎖！可轉往中央傳送點或打開下方分頁。', 'good');
+        return;
+      }
+      fpEngine.setWaypoint({ c: pick.c, r: pick.r, label: pick.title, kind: 'quest' });
+      fpEngine.targetYaw = Math.atan2(pick.r + 0.5 - (me.r + 0.5), pick.c + 0.5 - (me.c + 0.5));
+      fpEngine.sendYawThrottled();
+      showToast(`🧭 已設定導航目標【${pick.title}】，鏡頭已轉正！跟著藍色光束走吧`, 'good');
     });
 
     document.getElementById('btnToggleFogView')?.addEventListener('click', () => {
@@ -257,16 +269,22 @@ export function initMobileV4(ctxHooks) {
       ? '<span class="v4-pill red">🛡️ 5分鐘免疫中</span>'
       : '<span class="v4-pill sage">🔥 黃金紅利期</span>';
 
+    const skillsCount = (me.learnedSkills || []).length;
+    const skillNames = (me.learnedSkills || [])
+      .map((sid) => TECH_MASTERY_CHALLENGES.find((ch) => ch.skillId === sid)?.skillName || sid)
+      .slice(-2);
     hud.innerHTML = `
       <div class="v4-hud-row">
         <span>💰 <strong>$${me.cash ?? 35}M</strong></span>
         <span>📈 槓桿 <strong>${me.valuationMult ?? 1}x</strong> (Lv.${me.leverageLevel || 0})</span>
         <span>🔧 壁壘 <strong>Lv.${me.techMoat || 1}</strong></span>
+        <span>🎓 技能 <strong>${skillsCount}</strong></span>
         <span>🏛 股權 <strong>${me.boardEquity || 8}%</strong></span>
       </div>
       <div class="v4-hud-row" style="margin-top:4px;">
         ${immBadge}
         ${auth ? `<span class="v4-pill gold">👑 隱藏覺醒：${escapeHtml(auth.name)}</span>` : ''}
+        ${skillNames.map((sn) => `<span class="v4-pill sage">🎓 ${escapeHtml(sn)}</span>`).join('')}
         ${me.tradeFrozen ? '<span class="v4-pill red">⚖️ SEC停權中</span>' : ''}
       </div>
       <div style="font-size:0.68rem; color:var(--ink-muted); margin-top:3px;">當前階級效應：${escapeHtml(tier?.perk || '')}</div>
@@ -371,51 +389,90 @@ export function initMobileV4(ctxHooks) {
   function renderMsgTab(state, me) {
     const el = document.getElementById('v4PanelMsg');
     if (!el || !me) return;
-    const peers = (state.players || []).filter((p) => p.uid !== me.uid && !p.isBot);
-    const botPeers = (state.players || []).filter((p) => p.uid !== me.uid && p.isBot).slice(0, 6);
-    const allTargets = [...peers, ...botPeers];
+    const allOthers = (state.players || [])
+      .filter((p) => p.uid !== me.uid && p.status !== 'kicked')
+      .map((p) => ({
+        ...p,
+        dist: Math.hypot((p.c || 0) - (me.c || 0), (p.r || 0) - (me.r || 0)),
+      }))
+      .sort((a, b) => Number(Boolean(a.isBot)) - Number(Boolean(b.isBot)) || a.dist - b.dist);
+
+    const radarRows = allOthers.slice(0, 14).map((p) => {
+      const roleInfo = ROLES[p.role] || {};
+      const stLabel = p.status === 'sleeping' ? '💤 休息中' : `${escapeHtml(p.zoneLabel || '園區中')}`;
+      return `
+        <div class="v4-radar-row" style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 8px; border-radius:10px; background:rgba(255,255,255,0.72); border:1px solid rgba(28,31,38,0.1); margin-bottom:5px;">
+          <div style="min-width:0; flex:1;">
+            <div style="display:flex; align-items:center; gap:5px; font-size:0.78rem; font-weight:800;">
+              <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${escapeHtml(roleInfo.color || '#4A7B9D')}; flex-shrink:0;"></span>
+              <span>${escapeHtml(p.nickname)}</span>
+              <span style="font-size:0.66rem; color:var(--ink-muted); font-weight:700;">${escapeHtml(roleInfo.shortTag || '')}${p.isBot ? ' · 模擬' : ''}</span>
+            </div>
+            <div style="font-size:0.68rem; color:var(--ink-muted); margin-top:1px;">
+              📍 ${stLabel} (${p.c},${p.r}) · 距你 <strong>${p.dist.toFixed(1)}</strong> 格
+            </div>
+          </div>
+          <button type="button" class="btn btn-sm btn-sage" style="flex-shrink:0; font-size:0.7rem;" data-nav-c="${p.c}" data-nav-r="${p.r}" data-nav-name="${escapeHtml(p.nickname)}">🧭 導航他</button>
+        </div>
+      `;
+    }).join('');
 
     const opts = `<option value="all">📢 全公司群組</option>` +
-      allTargets.map((p) => `<option value="${escapeHtml(p.uid)}" ${selectedDmTarget === p.uid ? 'selected' : ''}>${escapeHtml(p.nickname)}（${escapeHtml(ROLES[p.role]?.shortTag || '')}）</option>`).join('');
+      allOthers.slice(0, 14).map((p) => `<option value="${escapeHtml(p.uid)}" ${selectedDmTarget === p.uid ? 'selected' : ''}>${escapeHtml(p.nickname)}（${escapeHtml(ROLES[p.role]?.shortTag || '')}）</option>`).join('');
 
     const inboxHtml = dmInbox.length
       ? dmInbox
-          .slice(0, 10)
+          .slice(0, 8)
           .map((dm) => `
             <div class="v4-dm-card ${dm.pin ? 'has-pin' : ''}">
               <div style="font-size:0.72rem; font-weight:800;">
                 ${escapeHtml(dm.fromName)} → ${escapeHtml(dm.toName)}
               </div>
-              <div style="font-size:0.76rem; margin-top:2px;">${escapeHtml(dm.text)}</div>
+              <div style="font-size:0.75rem; margin-top:2px;">${escapeHtml(dm.text)}</div>
               ${
                 dm.pin
-                  ? `<button type="button" class="btn btn-sm btn-sage" style="margin-top:5px; font-size:0.7rem;" data-face-c="${dm.pin.c}" data-face-r="${dm.pin.r}">🧭 轉向該定位點 (${dm.pin.c},${dm.pin.r})</button>`
+                  ? `<button type="button" class="btn btn-sm btn-sage" style="margin-top:5px; font-size:0.7rem;" data-nav-c="${dm.pin.c}" data-nav-r="${dm.pin.r}" data-nav-name="${escapeHtml(dm.fromName)}">🧭 跟隨這道集結訊號 (${dm.pin.c},${dm.pin.r})</button>`
                   : ''
               }
             </div>
           `)
           .join('')
-      : '<div style="font-size:0.74rem; color:var(--ink-muted); padding:8px;">尚未收到定位或企業私訊，可傳送定位給隊友會合或設局！</div>';
+      : '<div style="font-size:0.72rem; color:var(--ink-muted); padding:6px;">還沒有團隊密話。右上雷達已自動顯示所有人座標，無須手動「傳送定位」即可一鍵追蹤會合！</div>';
 
     el.innerHTML = `
-      <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
-        <select id="selDmTarget" class="v4-input" style="flex:1;">${opts}</select>
-        <button id="btnDmSendPin" type="button" class="btn btn-sm btn-danger">📍 傳定位</button>
+      <div class="v4-subbox" style="margin-bottom:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+          <strong>🧭 全班即時位置雷達（自動同步）</strong>
+          <span style="font-size:0.68rem; color:var(--ink-muted);">目前所在：${escapeHtml(me.zoneLabel || `(${me.c},${me.r})`)}</span>
+        </div>
+        <div style="font-size:0.66rem; color:var(--ink-muted); margin-bottom:6px;">
+          大螢幕與手機右上雷達皆會自動顯示所有隊友座標；點下方「導航他」就會立刻在第一人稱畫出藍色指引光束！
+        </div>
+        <div style="max-height:190px; overflow-y:auto;">${radarRows || '<div style="font-size:0.73rem; color:var(--ink-muted);">尚無其他隊友在場上，可在大螢幕「加入測試機器人」測試多人連線。</div>'}</div>
       </div>
-      <div style="display:flex; gap:6px; margin-bottom:8px;">
-        <input id="inDmText" class="v4-input" maxlength="80" placeholder="輸入私密約定或合作暗號…" />
-        <button id="btnDmSendText" type="button" class="btn btn-sm btn-primary">私訊</button>
+
+      <div class="v4-subbox">
+        <strong style="display:block; margin-bottom:5px;">📣 團隊廣播 / 秘密暗號（附帶一鍵集結）</strong>
+        <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+          <select id="selDmTarget" class="v4-input" style="flex:1;">${opts}</select>
+          <button id="btnDmRallyFlare" type="button" class="btn btn-sm btn-danger">🚩 呼叫來我這集合</button>
+        </div>
+        <div style="display:flex; gap:6px; margin-bottom:8px;">
+          <input id="inDmText" class="v4-input" maxlength="80" placeholder="輸入策略暗號或集結訊號…" />
+          <button id="btnDmSendText" type="button" class="btn btn-sm btn-primary">傳訊</button>
+        </div>
+        <div class="v4-dm-inbox">${inboxHtml}</div>
       </div>
-      <div class="v4-dm-inbox">${inboxHtml}</div>
     `;
 
     document.getElementById('selDmTarget')?.addEventListener('change', (e) => {
       selectedDmTarget = e.target.value;
     });
-    document.getElementById('btnDmSendPin')?.addEventListener('click', () => {
-      const txt = document.getElementById('inDmText')?.value.trim() || '';
+    document.getElementById('btnDmRallyFlare')?.addEventListener('click', () => {
+      const txt = document.getElementById('inDmText')?.value.trim() || `我正在「${me.zoneLabel || '任務點'}」需要支援，快來會合！`;
       getClient()?.send({ type: 'player_send_dm', toUid: selectedDmTarget, text: txt, shareLocation: true });
       if (document.getElementById('inDmText')) document.getElementById('inDmText').value = '';
+      showToast('🚩 已送出集結訊號與當前座標光束！', 'good');
     });
     const sendDm = () => {
       const inp = document.getElementById('inDmText');
@@ -432,15 +489,17 @@ export function initMobileV4(ctxHooks) {
       }
     });
 
-    el.querySelectorAll('button[data-face-c]').forEach((b) => {
+    el.querySelectorAll('button[data-nav-c]').forEach((b) => {
       b.addEventListener('click', () => {
-        const tc = Number(b.dataset.faceC) + 0.5;
-        const tr = Number(b.dataset.faceR) + 0.5;
+        const nc = Number(b.dataset.navC);
+        const nr = Number(b.dataset.navR);
+        const label = b.dataset.navName || '隊友';
         const curMe = getState()?.players?.find((p) => p.uid === getMyUid());
         if (curMe && fpEngine) {
-          fpEngine.targetYaw = Math.atan2(tr - (curMe.r + 0.5), tc - (curMe.c + 0.5));
+          fpEngine.setWaypoint({ c: nc, r: nr, label, kind: 'ally' });
+          fpEngine.targetYaw = Math.atan2(nr + 0.5 - (curMe.r + 0.5), nc + 0.5 - (curMe.c + 0.5));
           fpEngine.sendYawThrottled();
-          showToast('🧭 第一人稱鏡頭已朝向定位目標！跟著準星前進即可', 'good');
+          showToast(`🧭 第一人稱已鎖定導航【${label}】！跟著藍色指引光束走`, 'good');
         }
       });
     });
@@ -449,6 +508,44 @@ export function initMobileV4(ctxHooks) {
   function renderMarketTab(state, me) {
     const el = document.getElementById('v4PanelMarket');
     if (!el || !me) return;
+
+    const actNow = state.act || 1;
+    const completedDrills = Array.isArray(me.completedDrills) ? me.completedDrills : [];
+    const learnedSkills = Array.isArray(me.learnedSkills) ? me.learnedSkills : [];
+
+    if (!selectedTechChallengeId || !TECH_MASTERY_CHALLENGES.some((c) => c.id === selectedTechChallengeId)) {
+      const nextUndone = TECH_MASTERY_CHALLENGES.find(
+        (c) => (c.act <= actNow || me.isDev) && !completedDrills.includes(c.id)
+      );
+      selectedTechChallengeId = (nextUndone || TECH_MASTERY_CHALLENGES[0]).id;
+    }
+    const activeDrill = TECH_MASTERY_CHALLENGES.find((c) => c.id === selectedTechChallengeId) || TECH_MASTERY_CHALLENGES[0];
+    const drillLocked = !me.isDev && activeDrill.act > actNow;
+    const drillDone = completedDrills.includes(activeDrill.id);
+
+    const drillChips = TECH_MASTERY_CHALLENGES.map((ch) => {
+      const done = completedDrills.includes(ch.id);
+      const locked = !me.isDev && ch.act > actNow;
+      const picked = ch.id === activeDrill.id;
+      return `
+        <button type="button" class="v4-chip ${picked ? 'is-selected' : ''}" data-drill-pick="${ch.id}" style="${done ? 'border-color:#2E7D5B; background:rgba(46,125,91,0.1);' : locked ? 'opacity:0.55;' : ''}">
+          ${done ? '✅' : locked ? '🔒' : '🔧'} M${ch.act}·${escapeHtml(ch.skillName)}
+        </button>
+      `;
+    }).join('');
+
+    const drillOptionsHtml = (activeDrill.options || []).map((choiceText, idx) => `
+      <button type="button" class="btn btn-sm ${drillDone ? '' : 'btn-primary'}" style="width:100%; text-align:left; justify-content:flex-start; margin-top:5px; line-height:1.35;" data-drill-choice="${idx}" ${drillLocked || drillDone ? 'disabled' : ''}>
+        ${escapeHtml(choiceText)}
+      </button>
+    `).join('');
+
+    const skillBadgesHtml = learnedSkills.length
+      ? learnedSkills.map((sid) => {
+          const def = TECH_MASTERY_CHALLENGES.find((c) => c.skillId === sid);
+          return `<span class="v4-pill sage" style="display:inline-flex; margin:2px 4px 2px 0;">🎓 ${escapeHtml(def ? def.skillName : sid)}</span>`;
+        }).join('')
+      : '<span style="font-size:0.68rem; color:var(--ink-muted);">尚未習得實戰技能（完成上方案例推演即可解鎖，對 Boss 戰每項 +12% 說服攻防！）</span>';
 
     const curLv = me.leverageLevel || 0;
     const nextTier = curLv < 10 ? LEVERAGE_TIERS[curLv + 1] : null;
@@ -497,7 +594,32 @@ export function initMobileV4(ctxHooks) {
       : 100;
 
     el.innerHTML = `
-      <div class="v4-subbox">
+      <div class="v4-subbox" style="border-color:#2E7D5B; background:rgba(246,251,247,0.92);">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <strong>🔧 技術壁壘工坊（互動實戰習得技能）</strong>
+          <span class="mono" style="font-size:0.74rem; color:#2E7D5B;">壁壘 Lv.${me.techMoat || 1}｜已習 ${learnedSkills.length} 招</span>
+        </div>
+        <div style="font-size:0.66rem; color:var(--ink-muted); margin:3px 0 6px;">
+          不再只是點按鈕！針對賈伯斯創業難題做出正確商業／工程決策，即可永久習得實戰技能並疊加 Boss 談判戰力。
+        </div>
+        <div class="v4-chips" style="margin-bottom:6px;">${drillChips}</div>
+        <div style="padding:8px; border-radius:10px; background:rgba(255,255,255,0.85); border:1px solid rgba(28,31,38,0.12);">
+          <div style="font-size:0.75rem; font-weight:800;">
+            ${escapeHtml(activeDrill.badge)}｜${escapeHtml(activeDrill.skillName)} ${drillDone ? '<span style="color:#2E7D5B;">（✅ 已習得）</span>' : drillLocked ? `<span style="color:#D95446;">（⏳ 第 ${activeDrill.act} 幕解鎖）</span>` : ''}
+          </div>
+          <div style="font-size:0.72rem; margin:4px 0 6px; line-height:1.4;">${escapeHtml(activeDrill.question)}</div>
+          <div>${drillOptionsHtml}</div>
+          <div style="font-size:0.66rem; color:var(--ink-muted); margin-top:6px;">
+            🎁 過關獎勵：<strong>${escapeHtml(activeDrill.skillName)}</strong>（技術壁壘 +1、資金 +$4M、Boss 談判傷害 +12%）
+          </div>
+        </div>
+        ${lastSkillBanner ? `<div style="font-size:0.72rem; margin-top:6px; font-weight:800; color:#204E3B;">${escapeHtml(lastSkillBanner)}</div>` : ''}
+        <div style="margin-top:6px; padding-top:5px; border-top:1px dashed rgba(28,31,38,0.12);">
+          ${skillBadgesHtml}
+        </div>
+      </div>
+
+      <div class="v4-subbox" style="margin-top:8px;">
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <strong>⚡ 商業槓桿質變訓練</strong>
           <span class="mono" style="font-size:0.74rem; color:#F47742;">目前 ${me.valuationMult}x (Lv.${curLv})</span>
@@ -553,6 +675,21 @@ export function initMobileV4(ctxHooks) {
       </details>
     `;
 
+    el.querySelectorAll('button[data-drill-pick]').forEach((b) => {
+      b.addEventListener('click', () => {
+        selectedTechChallengeId = b.dataset.drillPick;
+        renderMarketTab(getState(), getState()?.players?.find((p) => p.uid === getMyUid()));
+      });
+    });
+    el.querySelectorAll('button[data-drill-choice]').forEach((b) => {
+      b.addEventListener('click', () => {
+        getClient()?.send({
+          type: 'player_skill_challenge',
+          challengeId: activeDrill.id,
+          choiceIndex: Number(b.dataset.drillChoice),
+        });
+      });
+    });
     document.getElementById('btnTrainLeverage')?.addEventListener('click', () => {
       getClient()?.send({ type: 'player_train_leverage' });
     });
@@ -781,6 +918,12 @@ export function initMobileV4(ctxHooks) {
     }
     if (msg.type === 'train_result') {
       lastTrainBanner = msg.message || '';
+      showToast(msg.message, msg.ok ? 'good' : 'warn');
+      renderV4Panels(true);
+      return true;
+    }
+    if (msg.type === 'skill_drill_result') {
+      lastSkillBanner = msg.message || '';
       showToast(msg.message, msg.ok ? 'good' : 'warn');
       renderV4Panels(true);
       return true;
