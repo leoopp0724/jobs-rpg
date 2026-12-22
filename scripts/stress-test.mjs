@@ -71,6 +71,16 @@ function waitForMsg(ws, predicate, timeoutMs = 4000, label = 'message') {
 async function run() {
   checkMapConnectivity();
 
+  // 0. 驗證本地 Three.js ES Module 與 3D 引擎模組路由可用且阻擋路徑穿越
+  const rThreeMod = await fetch(`http://localhost:${PORT}/vendor/three/three.module.js`);
+  assert.equal(rThreeMod.status, 200, '/vendor/three/three.module.js must return 200');
+  const rThreeCore = await fetch(`http://localhost:${PORT}/vendor/three/three.core.js`);
+  assert.equal(rThreeCore.status, 200, '/vendor/three/three.core.js must return 200');
+  const rMobile3d = await fetch(`http://localhost:${PORT}/js/mobile-3d.js`);
+  assert.equal(rMobile3d.status, 200, '/js/mobile-3d.js must return 200');
+  const rThreeBad = await fetch(`http://localhost:${PORT}/vendor/three/three.cjs`);
+  assert.equal(rThreeBad.status, 404, 'Disallowed vendor file must return 404');
+
   // 1. 連接 Host
   const hostWs = await connectWs();
   const hostReadyP = waitForMsg(hostWs, (m) => m.type === 'host_ready');

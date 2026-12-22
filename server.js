@@ -49,9 +49,10 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const THREE_BUILD_DIR = path.join(__dirname, 'node_modules', 'three', 'build');
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
-const APP_VERSION = '20261221-mmo';
+const APP_VERSION = '20261222-3d';
 
 let firebaseConfig = null;
 let adminAuth = null;
@@ -2721,6 +2722,22 @@ const server = http.createServer(async (req, res) => {
       const saved = await saveSessionToFirestore(room, decoded.uid, Boolean(body.isPublic));
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: true, session: saved }));
+      return;
+    }
+
+    if (pathname.startsWith('/vendor/three/')) {
+      const subName = path.basename(pathname);
+      if (subName !== 'three.module.js' && subName !== 'three.core.js') {
+        res.writeHead(404);
+        res.end('Not Found');
+        return;
+      }
+      const data = await fs.readFile(path.join(THREE_BUILD_DIR, subName));
+      res.writeHead(200, {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Cache-Control': 'public, max-age=86400',
+      });
+      res.end(data);
       return;
     }
 

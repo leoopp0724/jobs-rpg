@@ -1,5 +1,6 @@
-// 手機端「第一人稱 2.5D 實景透視視窗」＋「Minecraft 手機版（PE）操控引擎」
+// 手機端「WebGL 真 3D 實景世界」＋「Minecraft 手機版（PE）操控引擎」（自動降級支援 2.5D 光線投射備援）
 import { GRID, ROLES, CHARACTERS, ACTS, FP_SCENES, UI_ICONS } from './game-data.js';
+import { Jobs3DWorld } from './mobile-3d.js?v=20261222a';
 
 export class FirstPersonEngine {
   constructor(options) {
@@ -16,6 +17,8 @@ export class FirstPersonEngine {
     this.visR = 6;
     this.yaw = 0; // 0 = East (+c), PI/2 = South (+r), PI = West (-c), -PI/2 = North (-r)
     this.targetYaw = 0;
+    this.pitch = 0;
+    this.targetPitch = 0;
     this.stepPhase = 0;
     this.isStepping = false;
     this.lastMoveTapAt = 0;
@@ -30,6 +33,27 @@ export class FirstPersonEngine {
     this.imgCache = new Map();
     this.dragState = null;
     this.dpadRepeatTimer = null;
+    this.world3d = null;
+    this.glCanvas = null;
+
+    if (this.canvas?.parentElement) {
+      try {
+        const glCanvas = document.createElement('canvas');
+        glCanvas.className = 'fp-gl-canvas';
+        glCanvas.width = this.canvas.width || 760;
+        glCanvas.height = this.canvas.height || 440;
+        this.canvas.parentElement.insertBefore(glCanvas, this.canvas);
+        this.world3d = new Jobs3DWorld(glCanvas);
+        this.glCanvas = glCanvas;
+      } catch (err) {
+        console.warn('WebGL 3D unavailable, using 2.5D raycaster fallback:', err?.message);
+        this.world3d = null;
+        if (this.glCanvas) {
+          this.glCanvas.remove();
+          this.glCanvas = null;
+        }
+      }
+    }
 
     this.preloadScenes();
     this.bindPointerLook();
@@ -140,7 +164,13 @@ export class FirstPersonEngine {
     this.canvas.style.touchAction = 'none';
 
     this.canvas.addEventListener('pointerdown', (e) => {
-      this.dragState = { id: e.pointerId, startX: e.clientX, lastX: e.clientX, moved: 0 };
+      this.dragState = {
+        id: e.pointerId,
+        startX: e.clientX,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        moved: 0,
+      };
       try {
         this.canvas.setPointerCapture(e.pointerId);
       } catch {
@@ -151,9 +181,12 @@ export class FirstPersonEngine {
     this.canvas.addEventListener('pointermove', (e) => {
       if (!this.dragState || e.pointerId !== this.dragState.id) return;
       const dx = e.clientX - this.dragState.lastX;
+      const dy = e.clientY - this.dragState.lastY;
       this.dragState.lastX = e.clientX;
-      this.dragState.moved += Math.abs(dx);
-      this.targetYaw += dx * 0.0085;
+      this.dragState.lastY = e.clientY;
+      this.dragState.moved += Math.abs(dx) + Math.abs(dy);
+      this.targetYaw += dx * 0.0072;
+      this.targetPitch = Math.max(-0.28, Math.min(0.3, this.targetPitch - dy * 0.0045));
       this.sendYawThrottled();
     });
 
@@ -229,15 +262,15 @@ export class FirstPersonEngine {
     const H = this.canvas.height;
 
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = '#EAE2D2';
-    ctx.fillRect(0, 0, W, H);
 
     const me = state?.players?.find((p) => p.uid === uid);
     if (!state || !me) {
+      ctx.fillStyle = '#EAE2D2';
+      ctx.fillRect(0, 0, W, H);
       ctx.fillStyle = '#5F625F';
       ctx.font = '700 16px "Noto Sans TC", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('連線進入矽谷園區現場中…', W / 2, H / 2);
+      ctx.fillText('連線進入矽谷園區 3D 現場中…', W / 2, H / 2);
       return;
     }
 
@@ -248,6 +281,10 @@ export class FirstPersonEngine {
     this.visC += (tx - this.visC) * 0.24;
     this.visR += (ty - this.visR) * 0.24;
     this.yaw += (this.targetYaw - this.yaw) * 0.26;
+    this.pitch += (this.targetPitch - this.pitch) * 0.24;
+    if (!this.dragState) {
+      this.targetPitch *= 0.985;
+    }
     if (stepDelta > 0.04 || Date.now() - this.lastMoveTapAt < 260) {
       this.stepPhase += 0.22;
     }
@@ -256,6 +293,52 @@ export class FirstPersonEngine {
     const room = this.getCurrentRoom(actDef, this.visC, this.visR);
     const normYaw = this.normalizeAngle(this.yaw);
     const dirInfo = this.getCompassSector(normYaw);
+    const now = Date.now();
+    const bobMeters = Math.sin(this.stepPhase) * (stepDelta > 0.03 ? 0.055 : 0.008);
+
+    // ★ 主路徑：True WebGL 3D World（Three.js）— 真正 360° 零切圖實景空間！
+    if (this.world3d) {
+      const projected = this.world3d.renderAndCollectProjections({
+        state,
+        me,
+        actDef,
+        visC: this.visC,
+        visR: this.visR,
+        yaw: this.yaw,
+        pitch: this.pitch,
+        bobOffset: bobMeters,
+        waypoint: this.waypoint,
+        hudWidth: W,
+        hudHeight: H,
+      });
+
+      projected.sort((a, b) => b.dist - a.dist);
+      let bestTarget = null;
+      let bestCenterScore = Infinity;
+
+      for (const ent of projected) {
+        const centerDist = Math.abs(ent.sx - W / 2);
+        if (
+          (ent.kind === 'node' || ent.kind === 'player') &&
+          centerDist < 90 &&
+          ent.dist < 3.8 &&
+          centerDist + ent.dist * 10 < bestCenterScore
+        ) {
+          bestCenterScore = centerDist + ent.dist * 10;
+          bestTarget = ent;
+        }
+        const shortLbl = ent.label.length > 16 ? ent.label.slice(0, 16) + '…' : ent.label;
+        this.drawFloatingTag(ctx, ent.sx, ent.sy, shortLbl, ent.color, ent.scale);
+      }
+
+      this.currentTarget = bestTarget;
+      this.drawHudOverlay(ctx, W, H, state, actDef, me, room, dirInfo, normYaw, bestTarget, true);
+      return;
+    }
+
+    // 備援路徑（僅當瀏覽器無 WebGL 時使用 2.5D 光線投射）
+    ctx.fillStyle = '#EAE2D2';
+    ctx.fillRect(0, 0, W, H);
     const sceneUrl = room?.fpViews?.[dirInfo.key] || room?.fpScene || FP_SCENES.cupertino;
     if (sceneUrl !== this.lastSceneUrl) {
       if (this.lastSceneUrl) this.prevSceneUrl = this.lastSceneUrl;
@@ -265,7 +348,6 @@ export class FirstPersonEngine {
     this.sceneFade = Math.min(1, this.sceneFade + 0.14);
 
     const bgImg = this.getImg(sceneUrl);
-    const now = Date.now();
     const bobY = Math.sin(this.stepPhase) * (stepDelta > 0.03 ? 4.2 : 0.7);
     const horizonY = Math.round(H * 0.5 + bobY);
 
@@ -601,7 +683,10 @@ export class FirstPersonEngine {
     }
 
     this.currentTarget = bestTarget;
+    this.drawHudOverlay(ctx, W, H, state, actDef, me, room, dirInfo, normYaw, bestTarget, false);
+  }
 
+  drawHudOverlay(ctx, W, H, state, actDef, me, room, dirInfo, normYaw, bestTarget, is3dMode = false) {
     // 7. 左上角：空間羅盤＋全向角＋即時目標導航指示條
     const deg = ((Math.round((normYaw * 180) / Math.PI) % 360) + 360) % 360;
     let wpHint = '';
@@ -618,7 +703,8 @@ export class FirstPersonEngine {
     }
 
     ctx.save();
-    const badgeLabel = `👁 ${room?.label || actDef?.title || '園區'} · ${dirInfo.label} (${deg}°)${wpHint}`;
+    const modePrefix = is3dMode ? '🧊 3D' : '👁';
+    const badgeLabel = `${modePrefix} ${room?.label || actDef?.title || '園區'} · ${dirInfo.label} (${deg}°)${wpHint}`;
     ctx.font = '800 12px "Noto Sans TC", sans-serif';
     const bw = Math.min(W - 156, ctx.measureText(badgeLabel).width + 20);
     ctx.fillStyle = 'rgba(24, 26, 32, 0.84)';

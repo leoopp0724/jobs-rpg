@@ -11,7 +11,7 @@ import {
   TECH_MASTERY_CHALLENGES,
   getNpcQuickPrompts,
 } from './game-data.js';
-import { FirstPersonEngine } from './mobile-fp.js';
+import { FirstPersonEngine } from './mobile-fp.js?v=20261222a';
 
 export function initMobileV4(ctxHooks) {
   const {
@@ -81,7 +81,7 @@ export function initMobileV4(ctxHooks) {
     fpSec.className = 'card fp-viewport-section';
     fpSec.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
-        <div style="font-size:0.78rem; font-weight:800; color:var(--ink);">👁 360° 第一人稱實景 <span style="font-weight:500; color:var(--ink-muted);">（滑動／按↺↻可環視牆面與同班角色）</span></div>
+        <div style="font-size:0.78rem; font-weight:800; color:var(--ink);">🧊 真 3D 第一人稱實景世界 <span style="font-weight:500; color:var(--ink-muted);">（觸控滑動 360° 環視牆面、看板與同學）</span></div>
         <button id="btnToggleFogView" type="button" class="btn btn-sm" style="padding:3px 9px; font-size:0.7rem;">🗺 切換 5×5 平面圖</button>
       </div>
       <div class="fp-stage-wrap" id="fpStageWrap">
