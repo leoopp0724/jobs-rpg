@@ -1,6 +1,6 @@
-// 手機端「WebGL 真 3D 實景世界」＋「Minecraft 手機版（PE）操控引擎」（自動降級支援 2.5D 光線投射備援）
+// 手機端「WebGL 真 3D 實景世界」＋「Minecraft 手機版（PE）操控引擎」（含 3D 射線直點拾取＋橫向全螢幕座標映射＋Web Audio 音效）
 import { GRID, ROLES, CHARACTERS, ACTS, FP_SCENES, UI_ICONS } from './game-data.js';
-import { Jobs3DWorld } from './mobile-3d.js?v=20261222b';
+import { Jobs3DWorld } from './mobile-3d.js?v=20261222c';
 
 export class FirstPersonEngine {
   constructor(options) {
@@ -12,6 +12,8 @@ export class FirstPersonEngine {
     this.onTurn = options.onTurn;       // (yaw) => void
     this.onInteract = options.onInteract; // (targetInfo) => void
     this.onOpenNpcChat = options.onOpenNpcChat; // (npcId) => void
+    this.onTargetChange = options.onTargetChange; // (targetInfo, inRange) => void
+    this.onStatusToast = options.onStatusToast; // (text, tone) => void
 
     this.visC = 3;
     this.visR = 6;
@@ -24,17 +26,26 @@ export class FirstPersonEngine {
     this.lastMoveTapAt = 0;
     this.lastTurnSentAt = 0;
     this.currentTarget = null;
+    this.currentTargetKey = '';
     this.waypoint = null;
     this.showMiniMap = true;
     this.lastSceneUrl = '';
     this.prevSceneUrl = '';
     this.sceneFade = 1;
 
+    this.logicalW = 760;
+    this.logicalH = 440;
+    this.dpr = 1;
+
     this.imgCache = new Map();
     this.dragState = null;
-    this.dpadRepeatTimer = null;
+    this.autoWalkTimer = null;
+    this.autoWalkNode = null;
     this.world3d = null;
     this.glCanvas = null;
+
+    this.audioCtx = null;
+    this.soundMuted = false;
 
     if (this.canvas?.parentElement) {
       try {
@@ -60,8 +71,97 @@ export class FirstPersonEngine {
     this.startLoop();
   }
 
+  ensureAudio() {
+    if (this.soundMuted) return null;
+    try {
+      if (!this.audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) this.audioCtx = new AC();
+      }
+      if (this.audioCtx && this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+      return this.audioCtx;
+    } catch {
+      return null;
+    }
+  }
+
+  setSoundMuted(muted) {
+    this.soundMuted = Boolean(muted);
+  }
+
+  playTone(freq, duration = 0.14, type = 'triangle', vol = 0.16, delay = 0) {
+    if (this.soundMuted) return;
+    const ctx = this.ensureAudio();
+    if (!ctx) return;
+    try {
+      const t0 = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.001, vol), t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + duration + 0.03);
+    } catch {
+      // ignore
+    }
+  }
+
+  playSfx(kind = 'ui') {
+    if (this.soundMuted) return;
+    if (kind === 'pickup') {
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) =>
+        this.playTone(f, 0.16, 'triangle', 0.18, idx * 0.055)
+      );
+    } else if (kind === 'chest') {
+      [392.0, 523.25, 659.25, 987.77].forEach((f, idx) =>
+        this.playTone(f, 0.22, 'sine', 0.2, idx * 0.065)
+      );
+    } else if (kind === 'step') {
+      this.playTone(150, 0.045, 'sine', 0.05, 0);
+    } else if (kind === 'interact') {
+      this.playTone(587.33, 0.09, 'triangle', 0.12, 0);
+      this.playTone(880.0, 0.12, 'triangle', 0.12, 0.045);
+    } else {
+      this.playTone(640, 0.06, 'sine', 0.09, 0);
+    }
+  }
+
+  triggerPickupFx(node, onComplete) {
+    if (!node) return;
+    this.playSfx(node.type === 'trivia_chest' ? 'chest' : 'pickup');
+    this.world3d?.playPickupAnimation(node, { onComplete });
+  }
+
   setWaypoint(wp) {
     this.waypoint = wp && Number.isFinite(wp.c) && Number.isFinite(wp.r) ? wp : null;
+  }
+
+  isLandscapeRotated() {
+    return Boolean(this.canvas?.closest('.is-landscape-rot'));
+  }
+
+  syncCanvasSize() {
+    const stage = this.canvas?.parentElement;
+    if (!this.canvas || !stage) return;
+    const w = Math.max(300, Math.round(stage.clientWidth || this.canvas.clientWidth || 760));
+    const h = Math.max(180, Math.round(stage.clientHeight || this.canvas.clientHeight || 440));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const pw = Math.round(w * dpr);
+    const ph = Math.round(h * dpr);
+    this.logicalW = w;
+    this.logicalH = h;
+    this.dpr = dpr;
+    if (this.canvas.width !== pw || this.canvas.height !== ph) {
+      this.canvas.width = pw;
+      this.canvas.height = ph;
+    }
   }
 
   getImg(url) {
@@ -115,8 +215,97 @@ export class FirstPersonEngine {
     }
   }
 
+  buildWalkableSet(state, actDef) {
+    const walkable = new Set(actDef?.walkableDef?.base || []);
+    for (const gid of state?.unlockedGates || []) {
+      const cells = actDef?.walkableDef?.gates?.[gid];
+      if (cells) cells.forEach((cell) => walkable.add(cell));
+    }
+    for (const rm of actDef?.rooms || []) {
+      if ((state?.sealedZones || []).includes(rm.id)) {
+        const [c1, r1, c2, r2] = rm.rect;
+        for (let c = c1; c <= c2; c++) {
+          for (let r = r1; r <= r2; r++) walkable.delete(`${c},${r}`);
+        }
+      }
+    }
+    return walkable;
+  }
+
+  findBfsStep(walkable, sc, sr, gc, gr) {
+    if (Math.max(Math.abs(sc - gc), Math.abs(sr - gr)) <= 1) return null;
+    const startKey = `${sc},${sr}`;
+    const visited = new Set([startKey]);
+    const queue = [{ c: sc, r: sr, firstStep: null }];
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nc = cur.c + dc;
+        const nr = cur.r + dr;
+        const key = `${nc},${nr}`;
+        if (!walkable.has(key) || visited.has(key)) continue;
+        visited.add(key);
+        const step = cur.firstStep || { dc, dr };
+        if (Math.max(Math.abs(nc - gc), Math.abs(nr - gr)) <= 1) return step;
+        queue.push({ c: nc, r: nr, firstStep: step });
+      }
+    }
+    return null;
+  }
+
+  cancelAutoWalk() {
+    if (this.autoWalkTimer) {
+      clearInterval(this.autoWalkTimer);
+      this.autoWalkTimer = null;
+    }
+    this.autoWalkNode = null;
+  }
+
+  startWalkToNode(node) {
+    if (!node) return;
+    this.cancelAutoWalk();
+    this.autoWalkNode = node;
+    this.setWaypoint({ c: node.c, r: node.r, label: node.title, kind: 'quest' });
+
+    const stepTick = () => {
+      const state = this.getState();
+      const uid = this.getMyUid();
+      const me = state?.players?.find((p) => p.uid === uid);
+      if (!state || !me || state.phase !== 'playing' || !this.autoWalkNode) {
+        this.cancelAutoWalk();
+        return;
+      }
+      const targetNode = this.autoWalkNode;
+      if (Math.max(Math.abs(me.c - targetNode.c), Math.abs(me.r - targetNode.r)) <= 1) {
+        this.cancelAutoWalk();
+        this.targetYaw = Math.atan2(targetNode.r + 0.5 - (me.r + 0.5), targetNode.c + 0.5 - (me.c + 0.5));
+        this.sendYawThrottled();
+        this.triggerTargetAction({ kind: 'node', id: targetNode.id, node: targetNode });
+        return;
+      }
+      const actDef = ACTS[state.act || 1];
+      const walkable = this.buildWalkableSet(state, actDef);
+      const step = this.findBfsStep(walkable, me.c, me.r, targetNode.c, targetNode.r);
+      if (!step) {
+        this.cancelAutoWalk();
+        this.onStatusToast?.(`🚧 【${targetNode.title}】前方有尚未解鎖的大門或隔間，請先查看任務提示！`, 'warn');
+        return;
+      }
+      this.targetYaw = Math.atan2(targetNode.r + 0.5 - (me.r + 0.5), targetNode.c + 0.5 - (me.c + 0.5));
+      this.isStepping = true;
+      this.lastMoveTapAt = Date.now();
+      this.playSfx('step');
+      this.onMove?.(step.dc, step.dr, this.targetYaw);
+    };
+
+    stepTick();
+    this.autoWalkTimer = setInterval(stepTick, 540);
+  }
+
   // 把 Minecraft 十字鍵「前進/後退/左橫移/右橫移」換算成當前視角面朝的最近可行走格子（遇牆自動斜向滑步）
   stepRelative(forwardDir, strafeDir) {
+    this.cancelAutoWalk();
+    this.ensureAudio();
     const state = this.getState();
     const uid = this.getMyUid();
     const me = state?.players?.find((p) => p.uid === uid);
@@ -134,20 +323,7 @@ export class FirstPersonEngine {
       ? { dc: 0, dr: fy >= 0 ? 1 : -1 }
       : { dc: fx >= 0 ? 1 : -1, dr: 0 };
 
-    const walkable = new Set(actDef.walkableDef.base);
-    for (const gid of state.unlockedGates || []) {
-      const cells = actDef.walkableDef.gates[gid];
-      if (cells) cells.forEach((cell) => walkable.add(cell));
-    }
-    for (const rm of actDef.rooms || []) {
-      if ((state.sealedZones || []).includes(rm.id)) {
-        const [c1, r1, c2, r2] = rm.rect;
-        for (let c = c1; c <= c2; c++) {
-          for (let r = r1; r <= r2; r++) walkable.delete(`${c},${r}`);
-        }
-      }
-    }
-
+    const walkable = this.buildWalkableSet(state, actDef);
     let chosen = candA;
     if (!walkable.has(`${me.c + candA.dc},${me.r + candA.dr}`)) {
       if (walkable.has(`${me.c + candB.dc},${me.r + candB.dr}`)) {
@@ -156,6 +332,7 @@ export class FirstPersonEngine {
     }
     this.isStepping = true;
     this.lastMoveTapAt = Date.now();
+    this.playSfx('step');
     this.onMove?.(chosen.dc, chosen.dr, this.targetYaw);
   }
 
@@ -164,9 +341,11 @@ export class FirstPersonEngine {
     this.canvas.style.touchAction = 'none';
 
     this.canvas.addEventListener('pointerdown', (e) => {
+      this.ensureAudio();
       this.dragState = {
         id: e.pointerId,
         startX: e.clientX,
+        startY: e.clientY,
         lastX: e.clientX,
         lastY: e.clientY,
         moved: 0,
@@ -180,11 +359,16 @@ export class FirstPersonEngine {
 
     this.canvas.addEventListener('pointermove', (e) => {
       if (!this.dragState || e.pointerId !== this.dragState.id) return;
-      const dx = e.clientX - this.dragState.lastX;
-      const dy = e.clientY - this.dragState.lastY;
+      const dxScreen = e.clientX - this.dragState.lastX;
+      const dyScreen = e.clientY - this.dragState.lastY;
       this.dragState.lastX = e.clientX;
       this.dragState.lastY = e.clientY;
-      this.dragState.moved += Math.abs(dx) + Math.abs(dy);
+      this.dragState.moved += Math.abs(dxScreen) + Math.abs(dyScreen);
+
+      const rotated = this.isLandscapeRotated();
+      const dx = rotated ? dyScreen : dxScreen;
+      const dy = rotated ? -dxScreen : dyScreen;
+
       this.targetYaw += dx * 0.0072;
       this.targetPitch = Math.max(-0.28, Math.min(0.3, this.targetPitch - dy * 0.0045));
       this.sendYawThrottled();
@@ -192,9 +376,44 @@ export class FirstPersonEngine {
 
     const endDrag = (e) => {
       if (!this.dragState || e.pointerId !== this.dragState.id) return;
-      const wasTap = this.dragState.moved < 8;
+      const wasTap = this.dragState.moved < 10;
       this.dragState = null;
-      if (wasTap && this.currentTarget) {
+      if (!wasTap) return;
+
+      const rect = this.canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const rotated = this.isLandscapeRotated();
+      const u = rotated ? (e.clientY - rect.top) / rect.height : (e.clientX - rect.left) / rect.width;
+      const v = rotated ? (rect.right - e.clientX) / rect.width : (e.clientY - rect.top) / rect.height;
+      const ndcX = Math.max(-1, Math.min(1, u * 2 - 1));
+      const ndcY = Math.max(-1, Math.min(1, -(v * 2 - 1)));
+
+      const hit = this.world3d?.pickInteractableAt(ndcX, ndcY);
+      const state = this.getState();
+      const me = state?.players?.find((p) => p.uid === this.getMyUid());
+
+      if (hit && hit.kind === 'node' && hit.node && me) {
+        this.world3d?.setHighlightedTarget(hit.id);
+        this.targetYaw = Math.atan2(hit.node.r + 0.5 - (me.r + 0.5), hit.node.c + 0.5 - (me.c + 0.5));
+        this.sendYawThrottled();
+        const inRange = Math.max(Math.abs(hit.node.c - me.c), Math.abs(hit.node.r - me.r)) <= 1;
+        if (inRange) {
+          this.triggerTargetAction(hit);
+        } else {
+          this.playSfx('ui');
+          this.onStatusToast?.(`🚶 已點擊【${hit.node.title}】，正在自動走上前拿取／互動！`, 'info');
+          this.startWalkToNode(hit.node);
+        }
+        return;
+      }
+
+      if (hit && hit.kind === 'player' && hit.player) {
+        this.playSfx('ui');
+        this.onStatusToast?.(`👋 隊友「${hit.player.nickname}」就在前方 ${hit.dist.toFixed(1)} 步處！`, 'info');
+        return;
+      }
+
+      if (this.currentTarget && Math.hypot(ndcX, ndcY) < 0.45) {
         this.triggerTargetAction(this.currentTarget);
       }
     };
@@ -204,14 +423,25 @@ export class FirstPersonEngine {
 
   triggerTargetAction(target) {
     if (!target) {
+      this.playSfx('interact');
       this.onInteract?.(null);
       return;
     }
+    const state = this.getState();
+    const me = state?.players?.find((p) => p.uid === this.getMyUid());
+    if (target.kind === 'node' && target.node && me) {
+      const inRange = Math.max(Math.abs(target.node.c - me.c), Math.abs(target.node.r - me.r)) <= 1;
+      if (!inRange) {
+        this.startWalkToNode(target.node);
+        return;
+      }
+    }
     if (target.kind === 'node' && target.node?.type === 'npc' && target.node.speakerId) {
-      // 如果眼前對著 NPC 且就在互動範圍內，開啟互動並引導對話！
-      this.onOpenNpcChat?.(target.node.speakerId);
+      this.playSfx('interact');
+      this.onOpenNpcChat?.(target.node.speakerId, target.node.id);
       return;
     }
+    this.playSfx('interact');
     this.onInteract?.(target);
   }
 
@@ -256,11 +486,13 @@ export class FirstPersonEngine {
   render() {
     const ctx = this.ctx;
     if (!ctx || !this.canvas) return;
+    this.syncCanvasSize();
     const state = this.getState();
     const uid = this.getMyUid();
-    const W = this.canvas.width;
-    const H = this.canvas.height;
+    const W = this.logicalW;
+    const H = this.logicalH;
 
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
     const me = state?.players?.find((p) => p.uid === uid);
@@ -268,7 +500,7 @@ export class FirstPersonEngine {
       ctx.fillStyle = '#EAE2D2';
       ctx.fillRect(0, 0, W, H);
       ctx.fillStyle = '#5F625F';
-      ctx.font = '700 16px "Noto Sans TC", sans-serif';
+      ctx.font = '700 15px "Noto Sans TC", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText('連線進入矽谷園區 3D 現場中…', W / 2, H / 2);
       return;
@@ -296,7 +528,7 @@ export class FirstPersonEngine {
     const now = Date.now();
     const bobMeters = Math.sin(this.stepPhase) * (stepDelta > 0.03 ? 0.055 : 0.008);
 
-    // ★ 主路徑：True WebGL 3D World（Three.js）— 真正 360° 零切圖實景空間！
+    // ★ 主路徑：True WebGL 3D World（Three.js）— 真正 360° 零切圖實景空間＋3D 物品直點拾取！
     if (this.world3d) {
       const projected = this.world3d.renderAndCollectProjections({
         state,
@@ -320,18 +552,28 @@ export class FirstPersonEngine {
         const centerDist = Math.abs(ent.sx - W / 2);
         if (
           (ent.kind === 'node' || ent.kind === 'player') &&
-          centerDist < 90 &&
-          ent.dist < 3.8 &&
+          centerDist < Math.min(95, W * 0.24) &&
+          ent.dist < 4.5 &&
           centerDist + ent.dist * 10 < bestCenterScore
         ) {
           bestCenterScore = centerDist + ent.dist * 10;
           bestTarget = ent;
         }
-        const shortLbl = ent.label.length > 16 ? ent.label.slice(0, 16) + '…' : ent.label;
+        const shortLbl = ent.label.length > 15 ? ent.label.slice(0, 15) + '…' : ent.label;
         this.drawFloatingTag(ctx, ent.sx, ent.sy, shortLbl, ent.color, ent.scale);
       }
 
+      this.world3d.setHighlightedTarget(bestTarget?.kind === 'node' ? bestTarget.id : null);
       this.currentTarget = bestTarget;
+      const tInRange = bestTarget?.kind === 'node' && bestTarget.node
+        ? Math.max(Math.abs(bestTarget.node.c - me.c), Math.abs(bestTarget.node.r - me.r)) <= 1
+        : false;
+      const nextKey = `${bestTarget?.id || ''}:${tInRange}`;
+      if (nextKey !== this.currentTargetKey) {
+        this.currentTargetKey = nextKey;
+        this.onTargetChange?.(bestTarget, tInRange);
+      }
+
       this.drawHudOverlay(ctx, W, H, state, actDef, me, room, dirInfo, normYaw, bestTarget, true);
       return;
     }
@@ -683,74 +925,91 @@ export class FirstPersonEngine {
     }
 
     this.currentTarget = bestTarget;
+    const fbInRange = bestTarget?.kind === 'node' && bestTarget.node
+      ? Math.max(Math.abs(bestTarget.node.c - me.c), Math.abs(bestTarget.node.r - me.r)) <= 1
+      : false;
+    const fbKey = `${bestTarget?.id || ''}:${fbInRange}`;
+    if (fbKey !== this.currentTargetKey) {
+      this.currentTargetKey = fbKey;
+      this.onTargetChange?.(bestTarget, fbInRange);
+    }
     this.drawHudOverlay(ctx, W, H, state, actDef, me, room, dirInfo, normYaw, bestTarget, false);
   }
 
   drawHudOverlay(ctx, W, H, state, actDef, me, room, dirInfo, normYaw, bestTarget, is3dMode = false) {
-    // 7. 左上角：空間羅盤＋全向角＋即時目標導航指示條
+    // 7. 空間羅盤＋全向角＋導航距離（預留頂端 y=42px 給畫面內 HUD 狀態列，零重疊）
+    const topOffset = 42;
     const deg = ((Math.round((normYaw * 180) / Math.PI) % 360) + 360) % 360;
     let wpHint = '';
     if (this.waypoint) {
       const wpDist = Math.hypot(this.waypoint.c + 0.5 - this.visC, this.waypoint.r + 0.5 - this.visR);
       if (wpDist < 1.3) {
         this.waypoint = null;
+        this.cancelAutoWalk();
       } else {
         const wpAng = Math.atan2(this.waypoint.r + 0.5 - this.visR, this.waypoint.c + 0.5 - this.visC);
         const rel = this.normalizeAngle(wpAng - normYaw);
-        const arrow = Math.abs(rel) < 0.35 ? '⬆ 正前方' : rel > 0 ? '➡ 右轉' : '⬅ 左轉';
-        wpHint = ` · 🎯 ${this.waypoint.label} ${arrow} ${wpDist.toFixed(0)}步`;
+        const arrow = Math.abs(rel) < 0.35 ? '⬆ 前方' : rel > 0 ? '➡ 右轉' : '⬅ 左轉';
+        wpHint = ` · 🎯 ${arrow} ${wpDist.toFixed(0)}步`;
       }
     }
 
+    const radarW = W < 480 ? 94 : 124;
     ctx.save();
-    const modePrefix = is3dMode ? '🧊 3D' : '👁';
-    const badgeLabel = `${modePrefix} ${room?.label || actDef?.title || '園區'} · ${dirInfo.label} (${deg}°)${wpHint}`;
-    ctx.font = '800 12px "Noto Sans TC", sans-serif';
-    const bw = Math.min(W - 156, ctx.measureText(badgeLabel).width + 20);
-    ctx.fillStyle = 'rgba(24, 26, 32, 0.84)';
-    this.roundRect(ctx, 12, 10, bw, 34, 10);
+    const compactRoom = W < 480 ? (room?.label || '園區').slice(0, 12) : (room?.label || actDef?.title || '園區');
+    const modePrefix = is3dMode ? '🧊' : '👁';
+    const badgeLabel = `${modePrefix} ${compactRoom} · ${dirInfo.label.split(' ')[0]} ${deg}°${wpHint}`;
+    ctx.font = `800 ${W < 480 ? 10.5 : 11.5}px "Noto Sans TC", sans-serif`;
+    const bw = Math.min(W - radarW - 26, ctx.measureText(badgeLabel).width + 16);
+    ctx.fillStyle = 'rgba(20, 23, 30, 0.78)';
+    this.roundRect(ctx, 8, topOffset, bw, 26, 8);
     ctx.fill();
     ctx.fillStyle = '#F4C84C';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(badgeLabel, 22, 27, bw - 18);
+    ctx.fillText(badgeLabel, 16, topOffset + 13, bw - 14);
     ctx.restore();
 
     if (this.showMiniMap && actDef) {
-      this.drawMiniRadar(ctx, W, state, actDef, me);
+      this.drawMiniRadar(ctx, W, state, actDef, me, topOffset, radarW);
     }
 
-    // 8. 準星與前景鎖定目標條
+    // 8. 準星鎖定光環（對準或靠近 3D 物件時亮金提示直接點拿！）
     const cx = W / 2;
-    const cy = H * 0.5;
+    const cy = H * 0.48;
     ctx.save();
-    ctx.strokeStyle = bestTarget ? '#F4C84C' : 'rgba(255, 255, 255, 0.92)';
-    ctx.lineWidth = bestTarget ? 2.8 : 2.2;
+    ctx.strokeStyle = bestTarget ? '#F4C84C' : 'rgba(255, 255, 255, 0.88)';
+    ctx.lineWidth = bestTarget ? 2.4 : 1.8;
+    if (bestTarget) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 15, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.beginPath();
-    ctx.moveTo(cx - 10, cy);
-    ctx.lineTo(cx + 10, cy);
-    ctx.moveTo(cx, cy - 10);
-    ctx.lineTo(cx, cy + 10);
+    ctx.moveTo(cx - 8, cy);
+    ctx.lineTo(cx + 8, cy);
+    ctx.moveTo(cx, cy - 8);
+    ctx.lineTo(cx, cy + 8);
     ctx.stroke();
 
-    if (bestTarget) {
+    if (bestTarget && W >= 520) {
       const prompt = bestTarget.kind === 'node' && bestTarget.node?.type === 'npc'
-        ? `💬 準星鎖定：${bestTarget.label}（點擊談判／套話）`
+        ? `💬 對準 ${bestTarget.label}（直接點擊人物即可對話）`
         : bestTarget.kind === 'player'
-        ? `👤 眼前夥伴：${bestTarget.label}（距離 ${bestTarget.dist.toFixed(1)}m）`
-        : `🖐 準星鎖定：${bestTarget.label}（點擊互動）`;
-      ctx.font = '800 12.5px "Noto Sans TC", sans-serif';
-      const pw = Math.min(W - 36, ctx.measureText(prompt).width + 26);
-      ctx.fillStyle = 'rgba(24, 26, 32, 0.9)';
-      this.roundRect(ctx, cx - pw / 2, H - 46, pw, 30, 15);
+        ? `👤 隊友 ${bestTarget.label} (${bestTarget.dist.toFixed(1)}步)`
+        : `✋ 可點擊 3D 物件拿取／互動：${bestTarget.label}`;
+      ctx.font = '800 11.5px "Noto Sans TC", sans-serif';
+      const pw = Math.min(W - 280, ctx.measureText(prompt).width + 24);
+      ctx.fillStyle = 'rgba(20, 23, 30, 0.86)';
+      this.roundRect(ctx, cx - pw / 2, H - 78, pw, 26, 13);
       ctx.fill();
       ctx.strokeStyle = '#F4C84C';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.4;
       ctx.stroke();
       ctx.fillStyle = '#F4C84C';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(prompt, cx, H - 31);
+      ctx.fillText(prompt, cx, H - 65, pw - 16);
     }
     ctx.restore();
   }
@@ -769,14 +1028,17 @@ export class FirstPersonEngine {
 
   drawFloatingTag(ctx, x, y, text, borderColor, scale) {
     if (scale < 0.34) return;
+    const isNarrow = this.logicalW < 460;
+    const fontSize = isNarrow ? 10 : 11;
     ctx.save();
-    ctx.font = '800 11.5px "Noto Sans TC", sans-serif';
-    const w = ctx.measureText(text).width + 14;
+    ctx.font = `800 ${fontSize}px "Noto Sans TC", sans-serif`;
+    const w = ctx.measureText(text).width + 12;
+    const h = isNarrow ? 18 : 20;
     ctx.fillStyle = 'rgba(255, 252, 246, 0.94)';
-    this.roundRect(ctx, x - w / 2, y - 10, w, 20, 10);
+    this.roundRect(ctx, x - w / 2, y - h / 2, w, h, h / 2);
     ctx.fill();
     ctx.strokeStyle = borderColor || '#202326';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.fillStyle = '#202326';
     ctx.textAlign = 'center';
@@ -785,20 +1047,19 @@ export class FirstPersonEngine {
     ctx.restore();
   }
 
-  drawMiniRadar(ctx, W, state, actDef, me) {
-    const mw = 134;
-    const mh = 72;
-    const mx = W - mw - 10;
-    const my = 10;
+  drawMiniRadar(ctx, W, state, actDef, me, topOffset = 42, mw = 120) {
+    const mh = mw < 105 ? 48 : 62;
+    const mx = W - mw - 8;
+    const my = topOffset;
     const sx = mw / GRID.COLS;
     const sy = mh / GRID.ROWS;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(20, 23, 30, 0.88)';
-    this.roundRect(ctx, mx, my, mw, mh, 10);
+    ctx.fillStyle = 'rgba(20, 23, 30, 0.84)';
+    this.roundRect(ctx, mx, my, mw, mh, 9);
     ctx.fill();
     ctx.strokeStyle = 'rgba(244, 200, 76, 0.72)';
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
 
     for (const rm of actDef.rooms || []) {

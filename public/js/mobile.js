@@ -80,8 +80,11 @@ function showJoinError(msg) {
 
 function showToast(text, tone = 'info') {
   const bar = document.getElementById('toastBar');
-  bar.className = `toast-bar ${tone}`;
-  bar.textContent = text;
+  if (bar) {
+    bar.className = `toast-bar ${tone}`;
+    bar.textContent = text;
+  }
+  v4Controller?.showHudToast?.(text, tone);
 }
 
 document.getElementById('btnJoin').addEventListener('click', () => {
@@ -149,8 +152,10 @@ function handleServerMessage(msg) {
     const prev = latestState;
     const prevAct = latestState?.act;
     const prevPhase = latestState?.phase;
+    const prevSolved = new Set(prev?.solvedNodes || []);
+    const prevDelivered = new Set(prev?.deliveredItems || []);
     latestState = msg.state;
-    const expectedVer = '20261222-3d-v2';
+    const expectedVer = '20261222-3d-v3';
     if (latestState?.appVersion && latestState.appVersion !== expectedVer) {
       if (sessionStorage.getItem('jobs_reloaded_ver') !== latestState.appVersion) {
         sessionStorage.setItem('jobs_reloaded_ver', latestState.appVersion);
@@ -161,6 +166,25 @@ function handleServerMessage(msg) {
           location.replace(u.toString());
         }, 650);
         return;
+      }
+    }
+    if (prev && prevAct === latestState.act) {
+      const actNodes = ACTS[latestState.act]?.nodes || [];
+      let fxFired = false;
+      for (const nid of latestState.solvedNodes || []) {
+        if (!prevSolved.has(nid)) {
+          const n = actNodes.find((item) => item.id === nid);
+          if (n && n.type !== 'npc' && n.type !== 'act_portal') {
+            v4Controller?.onNodeCollected3D?.(n);
+            fxFired = true;
+          }
+        }
+      }
+      if (!fxFired && (latestState.deliveredItems || []).length > prevDelivered.size) {
+        const relay = actNodes.find((item) => item.type === 'relay');
+        if (relay) {
+          v4Controller?.onNodeCollected3D?.(relay, { customText: '🧩 組件已送達工作檯！' });
+        }
       }
     }
     const beat = latestState.storyBeat;
@@ -1099,7 +1123,7 @@ setInterval(() => {
 }, 1000);
 
 // 載入 V4 第一人稱實景＋Minecraft PE 操控＋AI NPC 博弈＋自動團隊雷達＋實戰工坊
-import('./mobile-v4.js?v=20261222b')
+import('./mobile-v4.js?v=20261222c')
   .then(({ initMobileV4 }) => {
     v4Controller = initMobileV4({
       getClient: () => client,

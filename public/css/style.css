@@ -375,7 +375,7 @@ button, input, select {
   align-items: center;
   justify-content: center;
   padding: 18px;
-  z-index: 60;
+  z-index: 9800;
 }
 
 .modal-backdrop.hidden {
@@ -1313,22 +1313,49 @@ body.mobile-page .vote-mobile-card {
   flex-shrink: 0;
 }
 
-/* ================= V4 第一人稱實景 ＋ Minecraft PE 操控 ＋ 企業模組樣式 ================= */
+/* ================= V4 第一人稱實景 ＋ Minecraft PE 操控 ＋ 畫面內 RPG HUD ＋ 橫向全螢幕樣式 ================= */
 .fp-viewport-section {
   margin-bottom: 10px;
+  padding: 8px;
 }
 
 .fp-stage-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 16 / 11;
+  min-height: 236px;
   border: var(--border);
-  border-radius: 14px;
+  border-radius: 14px 14px 0 0;
   overflow: hidden;
   background: #202326;
   box-shadow: var(--shadow);
   user-select: none;
   -webkit-user-select: none;
+}
+
+.fp-stage-wrap.is-immersive {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  min-height: 0;
+  aspect-ratio: auto;
+  border: none;
+  border-radius: 0;
+  z-index: 9000;
+  background: #0c1017;
+}
+
+.fp-stage-wrap.is-immersive.is-landscape-rot {
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  width: 100dvh;
+  height: 100vw;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
 }
 
 .fp-gl-canvas {
@@ -1350,6 +1377,288 @@ body.mobile-page .vote-mobile-card {
   touch-action: none;
 }
 
+/* 畫面內頂部 HUD 列（即時經濟指標 ＋ 全螢幕／橫向／音效快捷鍵） */
+.fp-hud-topbar {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.fp-hud-kpi-chip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 58%;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(18, 22, 30, 0.8);
+  backdrop-filter: blur(6px);
+  border: 1.5px solid rgba(244, 200, 76, 0.58);
+  color: #F6F1E7;
+  font-size: 0.69rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.fp-hud-kpi-chip::-webkit-scrollbar { display: none; }
+
+.hud-role-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: #FFFFFF;
+  font-size: 0.65rem;
+  font-weight: 900;
+}
+
+.fp-hud-win-btns {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.fp-hud-pill-btn {
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  background: rgba(18, 22, 30, 0.78);
+  backdrop-filter: blur(6px);
+  color: #FFFFFF;
+  font-size: 0.67rem;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.1s ease, background 0.15s ease;
+}
+
+.fp-hud-pill-btn:active { transform: scale(0.93); }
+.fp-hud-pill-btn.is-active {
+  background: #F4C84C;
+  color: #1B1E26;
+  border-color: #1B1E26;
+}
+
+/* 畫面內中央提示條（拾取物件／距離引導） */
+.fp-hud-toast {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(86%, 440px);
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(18, 22, 30, 0.9);
+  backdrop-filter: blur(6px);
+  border: 1.5px solid #F4C84C;
+  color: #FFF8E7;
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-align: center;
+  z-index: 26;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.fp-hud-toast.good { border-color: #63E2A8; color: #C9FDE2; }
+.fp-hud-toast.warn { border-color: #F4C84C; color: #FFE8A3; }
+.fp-hud-toast.error { border-color: #FF8E82; color: #FFD1CC; }
+.fp-hud-toast.hidden { display: none; }
+
+/* 嵌入頁面的外接快捷工具列（進入全螢幕時自動移入 3D 畫面底部中央！） */
+.fp-dock-shell {
+  background: #171B24;
+  border: var(--border);
+  border-top: none;
+  border-radius: 0 0 14px 14px;
+  padding: 6px 8px;
+}
+
+.fp-hud-dock {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fp-hud-dock::-webkit-scrollbar { display: none; }
+
+.fp-stage-wrap.is-immersive .fp-hud-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 14;
+  background: rgba(18, 22, 30, 0.8);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  padding: 5px 8px;
+  max-width: calc(100% - 265px);
+}
+
+@media (max-width: 580px) {
+  .fp-stage-wrap.is-immersive:not(.is-landscape-rot) .fp-hud-dock {
+    bottom: 136px;
+    max-width: calc(100% - 16px);
+  }
+}
+
+.fp-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: #F6F1E7;
+  font-size: 0.69rem;
+  font-weight: 800;
+  padding: 5px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.fp-dock-btn.is-active {
+  background: #F4C84C;
+  color: #1B1E26;
+  border-color: #FFFFFF;
+}
+
+@keyframes hudBagPop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.26); background: rgba(99, 226, 168, 0.55); border-color: #63E2A8; }
+  100% { transform: scale(1); }
+}
+
+.fp-dock-btn.is-pop {
+  animation: hudBagPop 0.65s ease;
+}
+
+.fp-dock-badge {
+  background: #F47742;
+  color: #FFFFFF;
+  font-size: 0.62rem;
+  font-weight: 900;
+  padding: 0 5px;
+  border-radius: 999px;
+  min-width: 15px;
+  text-align: center;
+}
+
+/* 畫面內浮動 RPG 功能抽屜（免退出全螢幕直接操作 NPC / 背包 / 技能股市 / 團隊 / 動作 / leoopp） */
+.fp-drawer-backdrop {
+  position: absolute;
+  inset: 42px 10px 60px 10px;
+  z-index: 28;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.fp-drawer-backdrop.hidden {
+  display: none;
+}
+
+@media (max-width: 580px) {
+  .fp-stage-wrap.is-immersive:not(.is-landscape-rot) .fp-drawer-backdrop {
+    bottom: 182px;
+  }
+}
+
+.fp-stage-wrap.is-immersive.is-landscape-rot .fp-drawer-backdrop {
+  inset: 42px 154px 56px 134px;
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .fp-stage-wrap.is-immersive .fp-drawer-backdrop {
+    inset: 42px 154px 56px 134px;
+  }
+}
+
+.fp-drawer-card {
+  pointer-events: auto;
+  width: min(640px, 100%);
+  max-height: 100%;
+  background: rgba(246, 241, 231, 0.96);
+  backdrop-filter: blur(10px);
+  border: 2.5px solid #202326;
+  border-radius: 16px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.fp-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #1B2029;
+  color: #F4C84C;
+  font-size: 0.84rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.fp-drawer-body {
+  padding: 10px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fp-drawer-body .v4-deck,
+.fp-drawer-body .join-card {
+  margin-bottom: 0;
+}
+
+/* 畫面內事件／快問快答／劇院／對戰／投票浮層（全螢幕與橫向模式內無縫呈現！） */
+.fp-modal-portal {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.fp-modal-portal > * {
+  pointer-events: auto;
+  max-height: 94%;
+  overflow-y: auto;
+}
+
+.fp-stage-wrap.is-immersive .modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 48;
+}
+
+.fp-stage-wrap.is-immersive .cutscene-mobile-card,
+.fp-stage-wrap.is-immersive .battle-mobile-card,
+.fp-stage-wrap.is-immersive .vote-mobile-card {
+  width: min(560px, 94%);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.55);
+}
+
 /* Minecraft 手機版（PE）左下角半透明十字方向鍵 */
 .mc-dpad {
   position: absolute;
@@ -1359,7 +1668,7 @@ body.mobile-page .vote-mobile-card {
   grid-template-columns: repeat(3, 38px);
   grid-template-rows: repeat(3, 38px);
   gap: 2px;
-  z-index: 6;
+  z-index: 8;
   touch-action: none;
 }
 
@@ -1374,7 +1683,7 @@ body.mobile-page .vote-mobile-card {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  backdrop-filter: blur(2px);
+  backdrop-filter: blur(3px);
   touch-action: none;
 }
 
@@ -1385,7 +1694,7 @@ body.mobile-page .vote-mobile-card {
 
 .mc-up { grid-column: 2; grid-row: 1; }
 .mc-left { grid-column: 1; grid-row: 2; }
-.mc-mid { grid-column: 2; grid-row: 2; font-size: 0.72rem; background: rgba(244, 119, 66, 0.55); }
+.mc-mid { grid-column: 2; grid-row: 2; font-size: 0.72rem; background: rgba(244, 119, 66, 0.58); }
 .mc-right { grid-column: 3; grid-row: 2; }
 .mc-down { grid-column: 2; grid-row: 3; }
 
@@ -1397,7 +1706,7 @@ body.mobile-page .vote-mobile-card {
   flex-direction: column;
   align-items: flex-end;
   gap: 5px;
-  z-index: 6;
+  z-index: 8;
 }
 
 .mc-turn-btn {
@@ -1410,11 +1719,12 @@ body.mobile-page .vote-mobile-card {
   font-weight: 900;
   font-size: 1rem;
   cursor: pointer;
+  backdrop-filter: blur(3px);
 }
 
 .mc-act-btn {
   border: 1.5px solid rgba(255, 255, 255, 0.62);
-  background: rgba(244, 119, 66, 0.88);
+  background: rgba(244, 119, 66, 0.9);
   color: #FFFFFF;
   font-size: 0.72rem;
   font-weight: 800;
@@ -1422,6 +1732,16 @@ body.mobile-page .vote-mobile-card {
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
+  max-width: 158px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mc-act-btn.is-locked {
+  background: linear-gradient(135deg, #F4C84C 0%, #F47742 100%);
+  color: #181A20;
+  border-color: #FFFFFF;
+  box-shadow: 0 0 12px rgba(244, 200, 76, 0.7);
 }
 
 .mc-pin-btn {
@@ -1617,10 +1937,13 @@ body.mobile-page .vote-mobile-card {
 
 .v4-panel.hidden,
 .v4-hidden-classic,
-.fp-stage-wrap.hidden {
+.fp-stage-wrap.hidden,
+.fp-dock-shell.hidden,
+.fp-dock-btn.hidden {
   display: none !important;
 }
 
-
-
-
+body.is-fp-immersive {
+  overflow: hidden;
+  overscroll-behavior: none;
+}

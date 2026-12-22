@@ -42,7 +42,8 @@ export class Jobs3DWorld {
     this.skyGroup = new THREE.Group();
     this.worldGroup = new THREE.Group();
     this.dynamicGroup = new THREE.Group();
-    this.scene.add(this.skyGroup, this.worldGroup, this.dynamicGroup);
+    this.fxGroup = new THREE.Group();
+    this.scene.add(this.skyGroup, this.worldGroup, this.dynamicGroup, this.fxGroup);
 
     // 柔和暖日光環境照明（與繪本手繪牆面貼圖融合）
     this.hemiLight = new THREE.HemisphereLight(0xfff9ef, 0xc9b9a3, 1.48);
@@ -64,11 +65,19 @@ export class Jobs3DWorld {
     this.playerVisuals = new Map();
     this.nodeVisuals = new Map();
     this.animatedProps = [];
+    this.interactableHits = [];
+    this.pickupFxList = [];
+    this.highlightedNodeId = null;
     this.waypointMesh = null;
     this.pinMeshes = new Map();
 
+    this.raycaster = new THREE.Raycaster();
+    this._ndc = new THREE.Vector2();
     this._projVec = new THREE.Vector3();
     this._lookTarget = new THREE.Vector3();
+    this._tmpVecA = new THREE.Vector3();
+    this._tmpVecB = new THREE.Vector3();
+    this._tmpVecC = new THREE.Vector3();
   }
 
   getSpriteTexture(url) {
@@ -425,10 +434,13 @@ export class Jobs3DWorld {
 
     this.clearGroup(this.worldGroup);
     this.clearGroup(this.dynamicGroup);
+    this.clearGroup(this.fxGroup);
     this.playerVisuals.clear();
     this.nodeVisuals.clear();
     this.pinMeshes.clear();
     this.animatedProps = [];
+    this.interactableHits = [];
+    this.pickupFxList = [];
     if (this.waypointMesh) this.waypointMesh = null;
 
     this.buildSkyDome(actNum);
@@ -795,26 +807,28 @@ export class Jobs3DWorld {
 
     // 4c. 依房間歷史主題佈置可走近繞行的立體家具與道具群（帶來真實前後視差！）
     if (rid.includes('garage')) {
-      // Apple II 車庫實景木工作檯＋綠光 CRT 螢幕＋零件紙箱
-      const desk = addDeskGroup((c1 + 1.35) * TILE_SIZE, (r1 + 1.4) * TILE_SIZE, 0.22, 2.5, 1.2, '#BA8A5A');
+      // Apple II 角落展示實景工作檯（退至左上角，為中央與左側互動實體道具留出寬敞視線）
+      const desk = addDeskGroup((c1 + 0.72) * TILE_SIZE, (r1 + 0.62) * TILE_SIZE, 0.14, 2.2, 1.05, '#BA8A5A');
       const beige = new THREE.MeshLambertMaterial({ color: '#E8DFCC' });
-      const baseCase = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.24, 0.7), beige);
-      baseCase.position.set(0, 1.07, 0);
-      const crt = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.52, 0.54), beige);
-      crt.position.set(0, 1.45, -0.05);
+      const baseCase = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.22, 0.66), beige);
+      baseCase.position.set(0, 1.06, 0);
+      const crt = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.5, 0.52), beige);
+      crt.position.set(0, 1.42, -0.05);
       const scr = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.52, 0.38),
+        new THREE.PlaneGeometry(0.48, 0.36),
         new THREE.MeshBasicMaterial({ map: this.textures.appleCrt })
       );
-      scr.position.set(0, 1.45, 0.23);
-      desk.add(baseCase, crt, scr);
+      scr.position.set(0, 1.42, 0.22);
+      const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.07, 0.15, 10), new THREE.MeshLambertMaterial({ color: '#D95446' }));
+      mug.position.set(0.75, 1.02, 0.2);
+      desk.add(baseCase, crt, scr, mug);
 
       // 角落堆疊的木箱／電子零件紙箱
       const crateMat = new THREE.MeshLambertMaterial({ color: '#C69C6D' });
       const crateA = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.85, 0.9), crateMat);
-      crateA.position.set((c1 + 0.8) * TILE_SIZE, 0.42, (r2 - 0.6) * TILE_SIZE);
+      crateA.position.set((c1 + 0.75) * TILE_SIZE, 0.42, (r2 - 0.55) * TILE_SIZE);
       const crateB = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.68, 0.7), crateMat);
-      crateB.position.set((c1 + 0.85) * TILE_SIZE, 1.18, (r2 - 0.55) * TILE_SIZE);
+      crateB.position.set((c1 + 0.8) * TILE_SIZE, 1.18, (r2 - 0.5) * TILE_SIZE);
       crateB.rotation.y = 0.3;
       this.worldGroup.add(crateA, crateB);
     }
@@ -1019,8 +1033,656 @@ export class Jobs3DWorld {
     return false;
   }
 
+  // 依照歷史與節點主題建立專屬多部件 3D 實體模型（完全捨棄扁平貼圖，近看遠看皆為真實 3D 物件）
+  create3DNodeModel(node, glowColor, solved = false) {
+    const root = new THREE.Group();
+    const id = String(node.id || '');
+    const itemId = String(node.itemId || node.rewardItem || '');
+    const kind = String(node.type || '');
+
+    let modelGroup = new THREE.Group();
+    let lidPivot = null;
+    let spinGroup = null;
+    let labelY = 2.15;
+    let floatBaseY = 0.0;
+    let floatAmp = 0.0;
+
+    // 輔助：流線型陳列底座（讓小型桌麵物件在房間內腰際高度清晰顯眼、好點擊）
+    const addDisplayStand = (accentCol = glowColor, h = 0.72) => {
+      const ped = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.5, h, 16),
+        new THREE.MeshLambertMaterial({ color: '#272C36', emissive: '#0B0E14' })
+      );
+      ped.position.y = h / 2;
+      const rim = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.46, 0.46, 0.07, 16),
+        new THREE.MeshLambertMaterial({ color: accentCol, emissive: accentCol, emissiveIntensity: 0.28 })
+      );
+      rim.position.y = h;
+      root.add(ped, rim);
+      return h + 0.06;
+    };
+
+    if (kind === 'relay') {
+      // Apple II 商品化木質組裝工作檯 + 經典斜角米白機身 + 鍵盤矩陣 + 綠光 CRT + 雙磁碟機
+      const woodMat = new THREE.MeshLambertMaterial({ map: this.textures.floorWood, color: '#BD8A55' });
+      const legMat = new THREE.MeshLambertMaterial({ color: '#2E323A' });
+      const deskTop = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 1.15), woodMat);
+      deskTop.position.y = 0.88;
+      root.add(deskTop);
+      for (const lx of [-0.9, 0.9]) {
+        for (const lz of [-0.45, 0.45]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.88, 0.1), legMat);
+          leg.position.set(lx, 0.44, lz);
+          root.add(leg);
+        }
+      }
+      const beige = new THREE.MeshLambertMaterial({ color: '#EDE2CB' });
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.22, 0.72), beige);
+      chassis.position.set(-0.2, 1.06, 0);
+      const keys = new THREE.Mesh(
+        new THREE.BoxGeometry(0.9, 0.06, 0.3),
+        new THREE.MeshLambertMaterial({ color: '#3D352E' })
+      );
+      keys.position.set(-0.2, 1.16, 0.18);
+      keys.rotation.x = 0.14;
+      const crt = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.52, 0.54), beige);
+      crt.position.set(-0.2, 1.43, -0.06);
+      const scr = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.52, 0.38),
+        new THREE.MeshBasicMaterial({ map: this.textures.appleCrt })
+      );
+      scr.position.set(-0.2, 1.43, 0.22);
+      const diskA = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.18, 0.5), beige);
+      diskA.position.set(0.62, 1.04, -0.08);
+      const diskSlot = new THREE.Mesh(
+        new THREE.BoxGeometry(0.3, 0.03, 0.04),
+        new THREE.MeshLambertMaterial({ color: '#1F232A' })
+      );
+      diskSlot.position.set(0.62, 1.05, 0.18);
+      const beacon = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.18, 0),
+        new THREE.MeshLambertMaterial({ color: glowColor, emissive: glowColor, emissiveIntensity: 0.45 })
+      );
+      beacon.position.set(0.62, 1.52, 0);
+      spinGroup = beacon;
+      modelGroup.add(chassis, keys, crt, scr, diskA, diskSlot, beacon);
+      labelY = 2.35;
+    } else if (kind === 'trivia_chest') {
+      // 可掀蓋式 3D 史料寶箱（答題解鎖時箱蓋會真正 3D 向上彈開！）
+      const standY = 0.32;
+      const plinth = new THREE.Mesh(
+        new THREE.BoxGeometry(1.18, standY, 0.88),
+        new THREE.MeshLambertMaterial({ color: '#2B303A' })
+      );
+      plinth.position.y = standY / 2;
+      root.add(plinth);
+
+      const wood = new THREE.MeshLambertMaterial({ color: '#8A5229' });
+      const darkWood = new THREE.MeshLambertMaterial({ color: '#5E3417' });
+      const gold = new THREE.MeshLambertMaterial({ color: '#F4C84C', emissive: '#5C4308', emissiveIntensity: 0.3 });
+
+      const chestBase = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.52, 0.68), wood);
+      chestBase.position.y = standY + 0.26;
+      const innerGlow = new THREE.Mesh(
+        new THREE.BoxGeometry(0.86, 0.4, 0.54),
+        new THREE.MeshBasicMaterial({ color: solved ? '#63E2A8' : '#FFE07D' })
+      );
+      innerGlow.position.y = standY + 0.34;
+      const bandL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.54, 0.71), gold);
+      bandL.position.set(-0.36, standY + 0.26, 0);
+      const bandR = bandL.clone();
+      bandR.position.x = 0.36;
+      const lockPlate = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.06), gold);
+      lockPlate.position.set(0, standY + 0.44, 0.35);
+
+      lidPivot = new THREE.Group();
+      lidPivot.position.set(0, standY + 0.52, -0.34);
+      const lidBox = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.24, 0.7), darkWood);
+      lidBox.position.set(0, 0.12, 0.34);
+      const lidArch = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.0, 12, 1, false, 0, Math.PI), wood);
+      lidArch.rotation.z = Math.PI / 2;
+      lidArch.rotation.y = Math.PI / 2;
+      lidArch.position.set(0, 0.22, 0.34);
+      const lidBandL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.26, 0.73), gold);
+      lidBandL.position.set(-0.36, 0.13, 0.34);
+      const lidBandR = lidBandL.clone();
+      lidBandR.position.x = 0.36;
+      lidPivot.add(lidBox, lidArch, lidBandL, lidBandR);
+      if (solved) lidPivot.rotation.x = -1.25;
+
+      modelGroup.add(chestBase, innerGlow, bandL, bandR, lockPlate, lidPivot);
+      labelY = 1.95;
+    } else if (kind === 'charge_circle') {
+      // 多人集氣光圈發電機／發表會三合一全息投影底座
+      const radius = ((node.radius || 1) + 0.42) * TILE_SIZE * 0.5;
+      const pad = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius * 1.06, 0.1, 32),
+        new THREE.MeshLambertMaterial({ color: '#1F2938', emissive: '#10243C', emissiveIntensity: 0.4 })
+      );
+      pad.position.y = 0.05;
+      const hoopA = new THREE.Mesh(
+        new THREE.TorusGeometry(0.75, 0.045, 10, 32),
+        new THREE.MeshBasicMaterial({ color: '#63D2FF' })
+      );
+      const hoopB = new THREE.Mesh(
+        new THREE.TorusGeometry(0.56, 0.04, 10, 28),
+        new THREE.MeshBasicMaterial({ color: '#F4C84C' })
+      );
+      hoopB.rotation.x = Math.PI / 3;
+      const core = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.32, 0),
+        new THREE.MeshLambertMaterial({ color: '#FFFFFF', emissive: '#438CC8', emissiveIntensity: 0.65 })
+      );
+      spinGroup = new THREE.Group();
+      spinGroup.position.y = 1.45;
+      spinGroup.add(hoopA, hoopB, core);
+      modelGroup.add(pad, spinGroup);
+      labelY = 2.65;
+    } else if (kind === 'act_portal') {
+      // 幕間大事件／Boss 審判傳送拱門
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.35, 1.5, 0.22, 28),
+        new THREE.MeshLambertMaterial({ color: '#222630' })
+      );
+      base.position.y = 0.11;
+      const gateRing = new THREE.Mesh(
+        new THREE.TorusGeometry(1.22, 0.13, 14, 36),
+        new THREE.MeshLambertMaterial({ color: '#F4C84C', emissive: '#8A6008', emissiveIntensity: 0.45 })
+      );
+      gateRing.position.y = 1.5;
+      const portalDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(1.08, 32),
+        new THREE.MeshBasicMaterial({ color: '#438CC8', transparent: true, opacity: 0.34, side: THREE.DoubleSide })
+      );
+      portalDisc.position.y = 1.5;
+      const innerSpinner = new THREE.Mesh(
+        new THREE.TorusGeometry(0.86, 0.06, 10, 28),
+        new THREE.MeshBasicMaterial({ color: '#8AE4FF' })
+      );
+      innerSpinner.position.y = 1.5;
+      spinGroup = innerSpinner;
+      modelGroup.add(base, gateRing, portalDisc, innerSpinner);
+      labelY = 3.05;
+    } else if (kind === 'branch_door') {
+      // 分歧決策雙柱霓虹選擇台
+      const pillarMat = new THREE.MeshLambertMaterial({ color: '#2B313D' });
+      const glowMat = new THREE.MeshBasicMaterial({ color: id.includes('mac') || id.includes('music') ? '#438CC8' : '#F47742' });
+      for (const sx of [-0.72, 0.72]) {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.2, 0.22), pillarMat);
+        col.position.set(sx, 1.1, 0);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.9, 0.25), glowMat);
+        strip.position.set(sx, 1.1, 0);
+        modelGroup.add(col, strip);
+      }
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.22, 0.28), pillarMat);
+      beam.position.y = 2.28;
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), glowMat);
+      orb.position.y = 1.35;
+      spinGroup = orb;
+      modelGroup.add(beam, orb);
+      labelY = 2.7;
+    } else if (kind === 'easter_egg') {
+      // 黃金彩蛋膠囊＋雙環黃銅陀螺儀
+      const baseY = addDisplayStand('#F4C84C', 0.68);
+      const eggMat = new THREE.MeshLambertMaterial({ color: '#FFD65A', emissive: '#9B6D06', emissiveIntensity: 0.45 });
+      const ringMat = new THREE.MeshBasicMaterial({ color: '#FFE9A3' });
+      spinGroup = new THREE.Group();
+      spinGroup.position.y = baseY + 0.45;
+      const egg = new THREE.Mesh(new THREE.SphereGeometry(0.28, 18, 14), eggMat);
+      egg.scale.set(1, 1.28, 1);
+      const gimbalA = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.035, 8, 24), ringMat);
+      const gimbalB = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.03, 8, 24), ringMat);
+      gimbalB.rotation.y = Math.PI / 2;
+      spinGroup.add(egg, gimbalA, gimbalB);
+      modelGroup.add(spinGroup);
+      floatBaseY = 0;
+      floatAmp = 0.08;
+      labelY = 2.05;
+    } else if (id.includes('board') || id.includes('hw_garage') || itemId === 'woz_board') {
+      // Apple I 裸電路板（翠綠 PCB 板 + 金手指排針 + 6502 晶片 + 銀色電容 + 紅銅走線）
+      const baseY = addDisplayStand('#438CC8', 0.72);
+      const holder = new THREE.Group();
+      holder.position.y = baseY + 0.28;
+      holder.rotation.x = -0.42;
+
+      const pcb = new THREE.Mesh(
+        new THREE.BoxGeometry(0.86, 0.05, 0.64),
+        new THREE.MeshLambertMaterial({ color: '#1B6F3E', emissive: '#092B18', emissiveIntensity: 0.25 })
+      );
+      const goldPins = new THREE.Mesh(
+        new THREE.BoxGeometry(0.68, 0.056, 0.08),
+        new THREE.MeshLambertMaterial({ color: '#F4C84C', emissive: '#755606', emissiveIntensity: 0.35 })
+      );
+      goldPins.position.set(0, 0, 0.28);
+      const cpu = new THREE.Mesh(
+        new THREE.BoxGeometry(0.3, 0.07, 0.14),
+        new THREE.MeshLambertMaterial({ color: '#1F2329' })
+      );
+      cpu.position.set(-0.14, 0.05, -0.02);
+      const chipMat = new THREE.MeshLambertMaterial({ color: '#272C34' });
+      for (let i = 0; i < 4; i++) {
+        const ic = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.055, 0.12), chipMat);
+        ic.position.set(0.14 + (i % 2) * 0.15, 0.045, -0.15 + Math.floor(i / 2) * 0.18);
+        holder.add(ic);
+      }
+      const capMat = new THREE.MeshLambertMaterial({ color: '#3988C9' });
+      for (let j = 0; j < 2; j++) {
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.14, 10), capMat);
+        cap.position.set(-0.26 + j * 0.14, 0.09, -0.2);
+        holder.add(cap);
+      }
+      holder.add(pcb, goldPins, cpu);
+      spinGroup = holder;
+      modelGroup.add(holder);
+      floatAmp = 0.08;
+      labelY = 1.95;
+    } else if (id.includes('next') || itemId === 'next_cube') {
+      // 1988 鎂合金黑盒子 NeXTcube 模型 + WWW 藍色全息環
+      const baseY = addDisplayStand('#63E2A8', 0.68);
+      const cube = new THREE.Group();
+      cube.position.y = baseY + 0.36;
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(0.58, 0.58, 0.58),
+        new THREE.MeshLambertMaterial({ color: '#232833', emissive: '#0B1018' })
+      );
+      const bezel = new THREE.Mesh(
+        new THREE.BoxGeometry(0.61, 0.07, 0.61),
+        new THREE.MeshLambertMaterial({ color: '#8FA0B5' })
+      );
+      bezel.position.y = 0.27;
+      const slot = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 0.05, 0.61),
+        new THREE.MeshBasicMaterial({ color: '#63E2A8' })
+      );
+      slot.position.y = 0.12;
+      const holo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.46, 0.025, 8, 28),
+        new THREE.MeshBasicMaterial({ color: '#58C4FF' })
+      );
+      holo.rotation.x = Math.PI / 2.6;
+      cube.add(body, bezel, slot, holo);
+      spinGroup = cube;
+      modelGroup.add(cube);
+      floatAmp = 0.08;
+      labelY = 2.05;
+    } else if (id.includes('pixar') || itemId === 'pixar_reel') {
+      // 雙黃金電影膠捲盤＋場記板
+      const baseY = addDisplayStand('#F47742', 0.68);
+      const grp = new THREE.Group();
+      grp.position.y = baseY + 0.34;
+      const gold = new THREE.MeshLambertMaterial({ color: '#F4C84C', emissive: '#6E4C0A', emissiveIntensity: 0.3 });
+      const film = new THREE.MeshLambertMaterial({ color: '#24272F' });
+      for (const ox of [-0.2, 0.2]) {
+        const outer = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.12, 20), gold);
+        outer.rotation.x = Math.PI / 2;
+        outer.position.set(ox, 0.12, 0);
+        const core = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.14, 16), film);
+        core.rotation.x = Math.PI / 2;
+        core.position.set(ox, 0.12, 0);
+        grp.add(outer, core);
+      }
+      const clap = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.3, 0.06), film);
+      clap.position.set(0, -0.14, 0.1);
+      grp.add(clap);
+      spinGroup = grp;
+      modelGroup.add(grp);
+      floatAmp = 0.08;
+      labelY = 2.0;
+    } else if (id.includes('cube') || itemId === 'g4_cube_lens') {
+      // G4 Cube 透明壓克力懸浮晶核
+      const baseY = addDisplayStand('#7CC6FE', 0.68);
+      const grp = new THREE.Group();
+      grp.position.y = baseY + 0.38;
+      const shell = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, 0.66, 0.62),
+        new THREE.MeshBasicMaterial({ color: '#CBE9FF', transparent: true, opacity: 0.34 })
+      );
+      const wire = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(0.64, 0.68, 0.64)),
+        new THREE.LineBasicMaterial({ color: '#FFFFFF' })
+      );
+      const silverCore = new THREE.Mesh(
+        new THREE.BoxGeometry(0.36, 0.36, 0.36),
+        new THREE.MeshLambertMaterial({ color: '#DDE6F0', emissive: '#3C5975', emissiveIntensity: 0.45 })
+      );
+      grp.add(shell, wire, silverCore);
+      spinGroup = grp;
+      modelGroup.add(grp);
+      floatAmp = 0.09;
+      labelY = 2.05;
+    } else if (id.includes('ipod') || itemId === 'ipod_wheel') {
+      // 2001 經典純白 iPod＋觸控點擊轉盤 (Click Wheel)＋背光螢幕
+      const baseY = addDisplayStand('#F4C84C', 0.68);
+      const grp = new THREE.Group();
+      grp.position.y = baseY + 0.42;
+      const shell = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.72, 0.14),
+        new THREE.MeshLambertMaterial({ color: '#F8F9FA', emissive: '#22262E', emissiveIntensity: 0.1 })
+      );
+      const lcd = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.3, 0.22),
+        new THREE.MeshBasicMaterial({ color: '#84D2FF' })
+      );
+      lcd.position.set(0, 0.16, 0.075);
+      const wheel = new THREE.Mesh(
+        new THREE.TorusGeometry(0.11, 0.04, 10, 24),
+        new THREE.MeshLambertMaterial({ color: '#D6DCE3' })
+      );
+      wheel.position.set(0, -0.15, 0.072);
+      const centerBtn = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.055, 0.055, 0.02, 16),
+        new THREE.MeshLambertMaterial({ color: '#FFFFFF' })
+      );
+      centerBtn.rotation.x = Math.PI / 2;
+      centerBtn.position.set(0, -0.15, 0.075);
+      grp.add(shell, lcd, wheel, centerBtn);
+      spinGroup = grp;
+      modelGroup.add(grp);
+      floatAmp = 0.09;
+      labelY = 2.05;
+    } else if (id.includes('touch') || itemId === 'iphone_prototype') {
+      // 2007 初代 iPhone 多點觸控玻璃原型機
+      const baseY = addDisplayStand('#438CC8', 0.68);
+      const grp = new THREE.Group();
+      grp.position.y = baseY + 0.44;
+      const aluminum = new THREE.Mesh(
+        new THREE.BoxGeometry(0.44, 0.82, 0.09),
+        new THREE.MeshLambertMaterial({ color: '#BAC2CC' })
+      );
+      const glass = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 0.74, 0.025),
+        new THREE.MeshLambertMaterial({ color: '#14171D' })
+      );
+      glass.position.z = 0.045;
+      const screen = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.35, 0.54),
+        new THREE.MeshBasicMaterial({ color: '#4EA8F5' })
+      );
+      screen.position.set(0, 0.04, 0.062);
+      const home = new THREE.Mesh(
+        new THREE.TorusGeometry(0.036, 0.008, 8, 18),
+        new THREE.MeshBasicMaterial({ color: '#D8DFE8' })
+      );
+      home.position.set(0, -0.3, 0.062);
+      grp.add(aluminum, glass, screen, home);
+      spinGroup = grp;
+      modelGroup.add(grp);
+      floatAmp = 0.09;
+      labelY = 2.1;
+    } else if (id.includes('2x2')) {
+      // 1997 2×2 減法四象限琉璃矩陣板
+      const baseY = addDisplayStand('#9C6ADE', 0.68);
+      const grp = new THREE.Group();
+      grp.position.y = baseY + 0.4;
+      const frame = new THREE.Mesh(
+        new THREE.BoxGeometry(0.76, 0.68, 0.06),
+        new THREE.MeshLambertMaterial({ color: '#262B35' })
+      );
+      const qCols = ['#F4C84C', '#438CC8', '#F47742', '#63E2A8'];
+      for (let idx = 0; idx < 4; idx++) {
+        const qx = idx % 2 === 0 ? -0.17 : 0.17;
+        const qy = idx < 2 ? 0.15 : -0.15;
+        const qTile = new THREE.Mesh(
+          new THREE.BoxGeometry(0.3, 0.26, 0.08),
+          new THREE.MeshBasicMaterial({ color: qCols[idx] })
+        );
+        qTile.position.set(qx, qy, 0);
+        grp.add(qTile);
+      }
+      grp.add(frame);
+      spinGroup = grp;
+      modelGroup.add(grp);
+      floatAmp = 0.08;
+      labelY = 2.05;
+    } else {
+      // 契約訂單／書法手稿／支票／管理檔案（立體羊皮紙卷軸＋紅色火漆印＋金筆／試算板）
+      const baseY = addDisplayStand(glowColor, 0.72);
+      const grp = new THREE.Group();
+      grp.position.y = baseY + 0.3;
+      grp.rotation.x = -0.35;
+
+      const sheet = new THREE.Mesh(
+        new THREE.BoxGeometry(0.68, 0.06, 0.84),
+        new THREE.MeshLambertMaterial({ color: '#FBF2DB', emissive: '#3D3118', emissiveIntensity: 0.18 })
+      );
+      const seal = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.11, 0.04, 16),
+        new THREE.MeshLambertMaterial({ color: '#D95446', emissive: '#6B1C14', emissiveIntensity: 0.28 })
+      );
+      seal.position.set(0.16, 0.04, 0.22);
+      const ribbon = new THREE.Mesh(
+        new THREE.BoxGeometry(0.69, 0.065, 0.09),
+        new THREE.MeshLambertMaterial({ color: '#F4C84C' })
+      );
+      ribbon.position.set(0, 0, 0.22);
+      const pen = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.024, 0.014, 0.56, 8),
+        new THREE.MeshLambertMaterial({ color: '#20242B' })
+      );
+      pen.rotation.z = 0.65;
+      pen.rotation.x = Math.PI / 2;
+      pen.position.set(-0.14, 0.08, -0.05);
+      grp.add(sheet, seal, ribbon, pen);
+      spinGroup = grp;
+      modelGroup.add(grp);
+      floatAmp = 0.08;
+      labelY = 1.98;
+    }
+
+    root.add(modelGroup);
+    return { root, modelGroup, lidPivot, spinGroup, labelY, floatBaseY, floatAmp };
+  }
+
+  setHighlightedTarget(targetId) {
+    this.highlightedNodeId = targetId || null;
+  }
+
+  // 直接用手機畫面點擊座標（NDC -1..+1）做 3D 光線射線偵測，直覺拿取任何桌面與空間物件！
+  pickInteractableAt(ndcX, ndcY, maxDistMeters = 22) {
+    if (!this.interactableHits.length) return null;
+    this._ndc.set(ndcX, ndcY);
+    this.raycaster.setFromCamera(this._ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.interactableHits, false);
+    if (!hits.length) return null;
+
+    const camGridC = this.camera.position.x / TILE_SIZE;
+    const camGridR = this.camera.position.z / TILE_SIZE;
+
+    for (const h of hits) {
+      if (h.distance > maxDistMeters) continue;
+      const meta = h.object?.userData;
+      if (!meta) continue;
+      if (meta.interactKind === 'node' && meta.node) {
+        const ec = meta.node.c + 0.5;
+        const er = meta.node.r + 0.5;
+        if (this.isOccludedOnGrid(camGridC, camGridR, ec, er)) continue;
+        return {
+          kind: 'node',
+          id: meta.node.id,
+          node: meta.node,
+          dist: Math.hypot(ec - camGridC, er - camGridR),
+          worldPos: h.point.clone(),
+        };
+      }
+      if (meta.interactKind === 'player' && meta.player) {
+        const ec = meta.player.c + 0.5;
+        const er = meta.player.r + 0.5;
+        if (this.isOccludedOnGrid(camGridC, camGridR, ec, er)) continue;
+        return {
+          kind: 'player',
+          id: meta.player.uid,
+          player: meta.player,
+          dist: Math.hypot(ec - camGridC, er - camGridR),
+        };
+      }
+    }
+    return null;
+  }
+
+  // 觸發 3D 拾取動畫：若為寶箱先 3D 彈開箱蓋，接著複製該立體物件在鏡頭前旋耀綻放粒子後飛進右下角背包！
+  playPickupAnimation(node, opts = {}) {
+    if (!node) return;
+    const vis = this.nodeVisuals.get(node.id);
+    if (vis?.lidPivot) {
+      vis.targetLidAngle = -1.92;
+    }
+
+    const startX = (node.c + 0.5) * TILE_SIZE;
+    const startZ = (node.r + 0.5) * TILE_SIZE;
+    let replica = null;
+
+    if (vis?.modelGroup && !vis.isNpc) {
+      replica = vis.modelGroup.clone();
+      replica.traverse((ch) => {
+        if (ch.userData) ch.userData = { ...ch.userData, isSharedClone: true };
+      });
+    } else {
+      const built = this.create3DNodeModel(node, '#F4C84C', false);
+      replica = built.modelGroup;
+    }
+
+    const fxWrapper = new THREE.Group();
+    fxWrapper.userData.isFxWrapper = true;
+    fxWrapper.position.set(startX, 0.8, startZ);
+    replica.position.set(0, 0, 0);
+    fxWrapper.add(replica);
+    this.fxGroup.add(fxWrapper);
+
+    // 地面爆發光圈波
+    const ringGeo = new THREE.RingGeometry(0.32, 0.48, 28);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#FFD95A',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const shockRing = new THREE.Mesh(ringGeo, ringMat);
+    shockRing.rotation.x = -Math.PI / 2;
+    shockRing.position.set(startX, 0.08, startZ);
+    this.fxGroup.add(shockRing);
+
+    // 18 顆 3D 金／青閃耀光粒噴泉
+    const sparkGeo = new THREE.BoxGeometry(0.085, 0.085, 0.085);
+    const particles = [];
+    for (let i = 0; i < 18; i++) {
+      const pMat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? '#FFE26A' : '#63E2A8',
+        transparent: true,
+        opacity: 1,
+      });
+      const pm = new THREE.Mesh(sparkGeo, pMat);
+      pm.position.set(startX, 0.95, startZ);
+      const ang = (i / 18) * Math.PI * 2 + Math.random() * 0.35;
+      const spd = 1.6 + Math.random() * 2.2;
+      this.fxGroup.add(pm);
+      particles.push({
+        mesh: pm,
+        vx: Math.cos(ang) * spd,
+        vy: 2.3 + Math.random() * 2.4,
+        vz: Math.sin(ang) * spd,
+      });
+    }
+
+    this.pickupFxList.push({
+      startedAt: performance.now(),
+      durationMs: 1050,
+      startPos: new THREE.Vector3(startX, 0.85, startZ),
+      wrapper: fxWrapper,
+      shockRing,
+      particles,
+      onComplete: opts.onComplete || null,
+    });
+  }
+
+  updatePickupAnimations(nowPerf) {
+    if (!this.pickupFxList.length) return;
+    const camForward = this._tmpVecA;
+    const camRight = this._tmpVecB;
+    const camUp = this._tmpVecC;
+    this.camera.getWorldDirection(camForward).normalize();
+    camRight.crossVectors(camForward, this.camera.up).normalize();
+    camUp.crossVectors(camRight, camForward).normalize();
+
+    for (let i = this.pickupFxList.length - 1; i >= 0; i--) {
+      const fx = this.pickupFxList[i];
+      const t = Math.min(1, (nowPerf - fx.startedAt) / fx.durationMs);
+
+      // 三段電影感弧線：原位彈起綻放(0..0.32) -> 鏡頭前近距離展示旋轉(0.32..0.72) -> 飛入右下角背包 HUD(0.72..1.0)
+      if (t < 0.32) {
+        const k = t / 0.32;
+        const ease = 1 - Math.pow(1 - k, 3);
+        fx.wrapper.position.set(fx.startPos.x, fx.startPos.y + ease * 0.95, fx.startPos.z);
+        fx.wrapper.scale.setScalar(1 + ease * 0.32);
+        fx.wrapper.rotation.y = k * Math.PI * 1.4;
+      } else if (t < 0.72) {
+        const k = (t - 0.32) / 0.4;
+        const ease = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        const pMid = new THREE.Vector3(
+          fx.startPos.x,
+          fx.startPos.y + 0.95,
+          fx.startPos.z
+        );
+        const showcasePos = this.camera.position.clone()
+          .addScaledVector(camForward, 1.65)
+          .addScaledVector(camUp, -0.06);
+        fx.wrapper.position.lerpVectors(pMid, showcasePos, ease);
+        fx.wrapper.scale.setScalar(1.32 - ease * 0.35);
+        fx.wrapper.rotation.y += 0.16;
+      } else {
+        const k = (t - 0.72) / 0.28;
+        const ease = k * k;
+        const showcasePos = this.camera.position.clone()
+          .addScaledVector(camForward, 1.65)
+          .addScaledVector(camUp, -0.06);
+        const bagPos = this.camera.position.clone()
+          .addScaledVector(camForward, 0.95)
+          .addScaledVector(camRight, 0.65)
+          .addScaledVector(camUp, -0.46);
+        fx.wrapper.position.lerpVectors(showcasePos, bagPos, ease);
+        fx.wrapper.scale.setScalar(Math.max(0.06, 0.97 * (1 - ease * 0.9)));
+        fx.wrapper.rotation.y += 0.24;
+      }
+
+      const ringS = 1 + t * 3.8;
+      fx.shockRing.scale.set(ringS, ringS, 1);
+      fx.shockRing.material.opacity = Math.max(0, 0.92 * (1 - t * 1.45));
+
+      const dtSec = 0.016;
+      for (const p of fx.particles) {
+        p.vy -= 6.5 * dtSec;
+        p.mesh.position.x += p.vx * dtSec;
+        p.mesh.position.y = Math.max(0.05, p.mesh.position.y + p.vy * dtSec);
+        p.mesh.position.z += p.vz * dtSec;
+        p.mesh.rotation.x += 0.14;
+        p.mesh.rotation.y += 0.18;
+        p.mesh.material.opacity = Math.max(0, 1 - t * 1.15);
+      }
+
+      if (t >= 1) {
+        this.fxGroup.remove(fx.wrapper);
+        this.fxGroup.remove(fx.shockRing);
+        fx.shockRing.geometry.dispose();
+        fx.shockRing.material.dispose();
+        let disposedSparkGeo = false;
+        for (const p of fx.particles) {
+          this.fxGroup.remove(p.mesh);
+          if (!disposedSparkGeo) {
+            p.mesh.geometry.dispose();
+            disposedSparkGeo = true;
+          }
+          p.mesh.material.dispose();
+        }
+        this.pickupFxList.splice(i, 1);
+        fx.onComplete?.();
+      }
+    }
+  }
+
   syncDynamicEntities(state, me, actDef, waypoint, now) {
     const seenNodes = new Set();
+    const hits = [];
+
     for (const node of actDef?.nodes || []) {
       if (node.missionType === 'side' && node.role !== me.role && !me.isDev) continue;
       const solved = (state.solvedNodes || []).includes(node.id);
@@ -1043,45 +1705,62 @@ export class Jobs3DWorld {
 
         const ringRadius = node.type === 'charge_circle' ? ((node.radius || 1) + 0.4) * TILE_SIZE * 0.55 : 0.78;
         const ring = new THREE.Mesh(
-          new THREE.RingGeometry(ringRadius * 0.76, ringRadius, 28),
+          new THREE.RingGeometry(ringRadius * 0.74, ringRadius, 28),
           new THREE.MeshBasicMaterial({ color: glowColor, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
         );
         ring.rotation.x = -Math.PI / 2;
         ring.position.y = 0.04;
         grp.add(ring);
 
-        let mesh = null;
-        if (!isNpc) {
-          mesh = new THREE.Mesh(
-            new THREE.OctahedronGeometry(0.42, 0),
-            new THREE.MeshLambertMaterial({ color: glowColor, emissive: glowColor, emissiveIntensity: 0.25 })
-          );
-          mesh.position.y = 0.85;
-          grp.add(mesh);
-        }
+        // 手機點擊專用的不可見實體碰撞圓柱（手指一點就感應命中）
+        const hitCyl = new THREE.Mesh(
+          new THREE.CylinderGeometry(isNpc ? 0.78 : 0.88, isNpc ? 0.78 : 0.88, isNpc ? 2.25 : 2.1, 12),
+          new THREE.MeshBasicMaterial({ visible: false })
+        );
+        hitCyl.position.y = 1.05;
+        hitCyl.userData = { interactKind: 'node', interactNodeId: node.id, node };
+        grp.add(hitCyl);
 
-        const spMat = new THREE.SpriteMaterial({
-          map: this.getSpriteTexture(
-            isNpc
-              ? (CHARACTERS[node.speakerId].portraitUrl || CHARACTERS[node.speakerId].chibiUrl)
-              : (node.iconUrl || UI_ICONS.interact)
-          ),
-          transparent: true,
-        });
-        const sprite = new THREE.Sprite(spMat);
+        let sprite = null;
+        let modelBuilt = null;
         if (isNpc) {
+          const spMat = new THREE.SpriteMaterial({
+            map: this.getSpriteTexture(
+              CHARACTERS[node.speakerId].portraitUrl || CHARACTERS[node.speakerId].chibiUrl
+            ),
+            transparent: true,
+          });
+          sprite = new THREE.Sprite(spMat);
           sprite.scale.set(1.95, 1.95, 1);
           sprite.position.y = 1.15;
+          grp.add(sprite);
         } else {
-          sprite.scale.set(1.05, 1.05, 1);
-          sprite.position.y = 1.72;
+          modelBuilt = this.create3DNodeModel(node, glowColor, solved);
+          grp.add(modelBuilt.root);
         }
-        grp.add(sprite);
 
         this.dynamicGroup.add(grp);
-        vis = { grp, ring, mesh, sprite, isNpc, node };
+        vis = {
+          grp,
+          ring,
+          hitMesh: hitCyl,
+          sprite,
+          modelGroup: modelBuilt?.modelGroup || null,
+          spinGroup: modelBuilt?.spinGroup || null,
+          lidPivot: modelBuilt?.lidPivot || null,
+          targetLidAngle: solved && modelBuilt?.lidPivot ? -1.45 : 0,
+          floatBaseY: modelBuilt?.floatBaseY || 0,
+          floatAmp: modelBuilt?.floatAmp || 0,
+          labelY: modelBuilt?.labelY || (isNpc ? 2.28 : 2.15),
+          baseGlowColor: glowColor,
+          isNpc,
+          node,
+        };
         this.nodeVisuals.set(node.id, vis);
       }
+
+      hits.push(vis.hitMesh);
+      const isHighlighted = this.highlightedNodeId === node.id;
 
       if (vis.isNpc) {
         const ch = CHARACTERS[node.speakerId];
@@ -1094,14 +1773,25 @@ export class Jobs3DWorld {
           }
         }
       } else {
-        if (vis.mesh) {
-          vis.mesh.rotation.y = now * 0.0018;
-          vis.mesh.position.y = 0.78 + Math.sin(now * 0.003 + node.c) * 0.14;
+        if (vis.lidPivot) {
+          const wantLid = solved ? -1.45 : vis.targetLidAngle || 0;
+          vis.lidPivot.rotation.x += (wantLid - vis.lidPivot.rotation.x) * 0.14;
         }
-        vis.sprite.position.y = 1.65 + Math.sin(now * 0.003 + node.c) * 0.14;
-        vis.sprite.material.opacity = solved ? 0.45 : 1.0;
-        vis.ring.material.opacity = solved ? 0.3 : 0.8;
+        if (vis.spinGroup) {
+          vis.spinGroup.rotation.y = now * 0.0014;
+          if (vis.floatAmp > 0) {
+            if (vis.spinGroup.userData._origY === undefined) {
+              vis.spinGroup.userData._origY = vis.spinGroup.position.y;
+            }
+            vis.spinGroup.position.y = vis.spinGroup.userData._origY + Math.sin(now * 0.0032 + node.c) * vis.floatAmp;
+          }
+        }
       }
+
+      const ringScale = isHighlighted ? 1.18 + Math.sin(now * 0.01) * 0.07 : 1.0;
+      vis.ring.scale.set(ringScale, ringScale, 1);
+      vis.ring.material.color.set(isHighlighted ? '#FFF380' : vis.baseGlowColor);
+      vis.ring.material.opacity = isHighlighted ? 0.96 : solved && !vis.isNpc ? 0.34 : 0.78;
     }
 
     for (const [id, vis] of this.nodeVisuals) {
@@ -1136,11 +1826,21 @@ export class Jobs3DWorld {
         sp.scale.set(1.65, 1.65, 1);
         sp.position.y = 0.96;
 
-        grp.add(ring, sp);
+        const hitCyl = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.65, 0.65, 1.9, 10),
+          new THREE.MeshBasicMaterial({ visible: false })
+        );
+        hitCyl.position.y = 0.95;
+        hitCyl.userData = { interactKind: 'player', interactPlayerUid: p.uid, player: p };
+
+        grp.add(ring, sp, hitCyl);
         this.dynamicGroup.add(grp);
-        pv = { grp, ring, sp, curX: wx, curZ: wz, roleId: p.role };
+        pv = { grp, ring, sp, hitMesh: hitCyl, curX: wx, curZ: wz, roleId: p.role };
         this.playerVisuals.set(p.uid, pv);
       }
+
+      pv.hitMesh.userData.player = p;
+      hits.push(pv.hitMesh);
 
       if (pv.roleId !== p.role) {
         pv.roleId = p.role;
@@ -1162,6 +1862,8 @@ export class Jobs3DWorld {
         this.playerVisuals.delete(uid);
       }
     }
+
+    this.interactableHits = hits;
 
     if (waypoint) {
       if (!this.waypointMesh) {
@@ -1247,10 +1949,19 @@ export class Jobs3DWorld {
       this.rebuildWorld(actNum, state.unlockedGates || [], state.sealedZones || []);
     }
 
-    const rw = Math.max(320, hudWidth || this.canvas.width || 760);
-    const rh = Math.max(200, hudHeight || this.canvas.height || 440);
-    if (this.camera.aspect !== rw / rh) {
-      this.camera.aspect = rw / rh;
+    const rw = Math.max(300, hudWidth || this.canvas.width || 760);
+    const rh = Math.max(180, hudHeight || this.canvas.height || 440);
+    const targetAspect = rw / rh;
+    const pr = this.renderer.getPixelRatio() || 1;
+    const targetBufW = Math.round(rw * pr);
+    const targetBufH = Math.round(rh * pr);
+    if (
+      Math.abs(this.camera.aspect - targetAspect) > 0.005 ||
+      Math.abs(this.canvas.width - targetBufW) > 2 ||
+      Math.abs(this.canvas.height - targetBufH) > 2
+    ) {
+      this.camera.aspect = targetAspect;
+      this.camera.fov = targetAspect >= 1.5 ? 64 : 68;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(rw, rh, false);
     }
@@ -1261,14 +1972,15 @@ export class Jobs3DWorld {
     this.camera.position.set(camX, camY, camZ);
     const lookDist = 10;
     this._lookTarget.set(
-      camX + Math.cos(yaw) * lookDist,
+      camX + Math.cos(yaw) * Math.cos(pitch) * lookDist,
       camY + Math.sin(pitch) * lookDist,
-      camZ + Math.sin(yaw) * lookDist
+      camZ + Math.sin(yaw) * Math.cos(pitch) * lookDist
     );
     this.camera.lookAt(this._lookTarget);
     this.camera.updateMatrixWorld();
 
     this.syncDynamicEntities(state, me, actDef, waypoint, now);
+    this.updatePickupAnimations(performance.now());
     this.renderer.render(this.scene, this.camera);
 
     const projectedEntities = [];
@@ -1280,8 +1992,7 @@ export class Jobs3DWorld {
       if (dist > 16) continue;
       if (this.isOccludedOnGrid(visC, visR, ec, er)) continue;
 
-      const labelY = vis.isNpc ? 2.28 : 2.38;
-      const pt = this.projectToOverlay(ec * TILE_SIZE, labelY, er * TILE_SIZE, visC, visR, yaw, rw, rh);
+      const pt = this.projectToOverlay(ec * TILE_SIZE, vis.labelY, er * TILE_SIZE, visC, visR, yaw, rw, rh);
       if (!pt) continue;
 
       const ch = n.speakerId ? CHARACTERS[n.speakerId] : null;
@@ -1384,6 +2095,9 @@ export class Jobs3DWorld {
     this.clearGroup(this.skyGroup);
     this.clearGroup(this.worldGroup);
     this.clearGroup(this.dynamicGroup);
+    while (this.fxGroup.children.length > 0) this.fxGroup.remove(this.fxGroup.children[0]);
+    this.pickupFxList = [];
+    this.interactableHits = [];
     this.renderer.dispose();
   }
 }

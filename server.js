@@ -52,7 +52,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const THREE_BUILD_DIR = path.join(__dirname, 'node_modules', 'three', 'build');
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
-const APP_VERSION = '20261222-3d-v2';
+const APP_VERSION = '20261222-3d-v3';
 
 let firebaseConfig = null;
 let adminAuth = null;
@@ -1933,7 +1933,7 @@ function performRelayDelivery(room, player, node) {
   return true;
 }
 
-function handlePlayerInteract(room, player, ws) {
+function handlePlayerInteract(room, player, ws, preferredNodeId = null) {
   const now = Date.now();
   if (player.frozenUntil > now) {
     sendJson(ws, { type: 'toast', tone: 'error', text: '你目前被主持人冷凍中，請稍候再互動。' });
@@ -1952,7 +1952,7 @@ function handlePlayerInteract(room, player, ws) {
 
   const actDef = ACTS[room.act];
   const walkable = getActWalkableSet(room.act, room.unlockedGates, room.sealedZones);
-  // 找玩家位置周圍距離 <= 1 的未封鎖節點；若是他職專屬支線則自動過濾（除非無人可見）
+  // 找玩家位置周圍距離 <= 1 的未封鎖節點；若客戶端明確點中特定 3D 物件且在互動範圍內則優先處理該物件
   const nearby = actDef.nodes
     .filter((n) => {
       if (Math.abs(n.c - player.c) > 1 || Math.abs(n.r - player.r) > 1) return false;
@@ -1961,6 +1961,11 @@ function handlePlayerInteract(room, player, ws) {
       return true;
     })
     .sort((a, b) => {
+      if (preferredNodeId) {
+        const pa = a.id === preferredNodeId ? 0 : 1;
+        const pb = b.id === preferredNodeId ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+      }
       const da = Math.abs(a.c - player.c) + Math.abs(a.r - player.r);
       const db = Math.abs(b.c - player.c) + Math.abs(b.r - player.r);
       if (da !== db) return da - db;
@@ -3024,12 +3029,13 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // 4. 玩家互動 / 拾取 / 檢查寶箱 / 踩點觸發
+    // 4. 玩家互動 / 拾取 / 檢查寶箱 / 踩點觸發（支援 3D 物件直點指定 nodeId）
     if (msg.type === 'player_interact' && ws.uid && ws.roomCode) {
       const room = rooms.get(ws.roomCode);
       const player = room?.players.get(ws.uid);
       if (!room || !player) return;
-      handlePlayerInteract(room, player, ws);
+      const preferredNodeId = msg.nodeId ? String(msg.nodeId).slice(0, 64) : null;
+      handlePlayerInteract(room, player, ws, preferredNodeId);
       return;
     }
 

@@ -11,7 +11,7 @@ import {
   TECH_MASTERY_CHALLENGES,
   getNpcQuickPrompts,
 } from './game-data.js';
-import { FirstPersonEngine } from './mobile-fp.js?v=20261222b';
+import { FirstPersonEngine } from './mobile-fp.js?v=20261222c';
 
 export function initMobileV4(ctxHooks) {
   const {
@@ -36,6 +36,60 @@ export function initMobileV4(ctxHooks) {
   let lastTrainBanner = '';
   let lastSkillBanner = '';
   let selectedTechChallengeId = '';
+
+  let isFullscreen = false;
+  let isLandscapeMode = false;
+  let openDrawerKey = null; // 'npc' | 'bag' | 'market' | 'msg' | 'action' | 'chat' | 'quest' | 'dev'
+  let hudToastTimer = null;
+  let soundMuted = false;
+  const domAnchors = new Map();
+
+  function ensureAnchor(elId) {
+    const el = document.getElementById(elId);
+    if (!el || domAnchors.has(elId)) return el;
+    const marker = document.createComment(`slot-anchor:${elId}`);
+    if (el.parentNode) {
+      el.parentNode.insertBefore(marker, el);
+      domAnchors.set(elId, { el, marker });
+    }
+    return el;
+  }
+
+  function moveElementTo(elId, container) {
+    const el = ensureAnchor(elId);
+    if (el && container && el.parentElement !== container) {
+      container.appendChild(el);
+    }
+    return el;
+  }
+
+  function restoreElement(elId) {
+    const entry = domAnchors.get(elId);
+    if (!entry) return;
+    const { el, marker } = entry;
+    if (marker.parentNode && el.parentNode !== marker.parentNode) {
+      marker.parentNode.insertBefore(el, marker.nextSibling);
+    }
+  }
+
+  function showHudToast(text, tone = 'info') {
+    const el = document.getElementById('fpHudToast');
+    if (!el || !text) return;
+    el.textContent = text;
+    el.className = `fp-hud-toast ${tone}`;
+    clearTimeout(hudToastTimer);
+    hudToastTimer = setTimeout(() => {
+      el.classList.add('hidden');
+    }, 3400);
+  }
+
+  function pulseBackpackBadge() {
+    const btn = document.getElementById('fpDockBtnBag');
+    if (!btn) return;
+    btn.classList.remove('is-pop');
+    void btn.offsetWidth;
+    btn.classList.add('is-pop');
+  }
 
   // 自動補助 leoopp 登入暱稱
   const studentIn = document.getElementById('inStudentId');
@@ -62,13 +116,199 @@ export function initMobileV4(ctxHooks) {
       : '全部功能如何串接主線劇情？';
     bodyEl.textContent =
       '【核心流程】全班分成硬體／設計／商策／治理四個部門，走過 1976車庫 ➔ 1986流亡與微軟談判 ➔ 2007iPhone與創新悖論審判！\n\n' +
-      '1. 360° 連續第一人稱與團隊雷達：滑動或按 ↺↻ 可連續轉動房間牆面與門閘，右上雷達自動顯示全班位置，點任何隊友即可「一鍵導航會合」。\n' +
-      '2. 🔧 技術壁壘與實戰工坊：在「技能／股市」解開實戰商業與工程題庫即可真正習得永久對戰技能（每項 +12% Boss 談判火力），不再只是點空按鈕！\n' +
-      '3. 🗣️ NPC 多輪博弈：Woz、Sculley、Rock、Gates、Ive 會接續上一句脈絡對話，並悄悄決定下場 Boss 的護盾與我方增傷，結局黑箱解密誰在背後說謊。\n' +
+      '1. 真 3D 物件直點拿取：看到桌上的電路板、史料寶箱或 iPod 時，可直接點擊畫面內的 3D 物件或按右下「拾取／互動」直接飛入背包！\n' +
+      '2. 橫向全螢幕＆畫面內 UI：按畫面右上角「🔄 橫向」或「⛶ 全螢幕」，立刻展開掌機級橫向大視野，下方工具列可在畫面內開啟全部功能。\n' +
+      '3. 🔧 技術壁壘與 NPC 心理戰：在「技能／股」解鎖實戰商業決策，在「NPC」與人物對話影響下場 Boss 戰護盾！\n' +
       (me?.isDev
         ? '\n【🛠️ 你目前是測試帳號 (leoopp)】你的主線劇情和一般同學「完全相同」，只差在起始多給 $120M 本金、看得見所有職能支線，以及多了跳幕與改數值測試鈕！'
         : '');
     modal.classList.remove('hidden');
+  }
+
+  function closeDockDrawer() {
+    openDrawerKey = null;
+    const backdrop = document.getElementById('fpDrawerBackdrop');
+    if (backdrop) backdrop.classList.add('hidden');
+    ['v4MobileDeck', 'inventoryCard', 'actionCard', 'chatCard', 'achCard', 'soloRoleBar', 'missionGuide'].forEach(restoreElement);
+    document.querySelectorAll('#fpHudDock .fp-dock-btn').forEach((b) => b.classList.remove('is-active'));
+  }
+
+  function openDockDrawer(key) {
+    const immersiveNow = isFullscreen || isLandscapeMode;
+    if (openDrawerKey === key) {
+      closeDockDrawer();
+      return;
+    }
+
+    if (!immersiveNow) {
+      // 嵌入模式：先對應切換/捲動至該區塊，或提示右上角全螢幕可畫面內開啟
+      if (key === 'npc' || key === 'market' || key === 'msg' || key === 'dev') {
+        switchTab(key);
+        renderV4Panels(true);
+        document.getElementById('v4MobileDeck')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } else if (key === 'bag') {
+        document.getElementById('inventoryCard')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } else if (key === 'action') {
+        document.getElementById('actionCard')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } else if (key === 'chat') {
+        document.getElementById('chatCard')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } else if (key === 'quest') {
+        document.getElementById('achCard')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      return;
+    }
+
+    // 全螢幕／橫向全螢幕模式：直接在 3D 畫面內開啟半透明 RPG 功能視窗！
+    ['v4MobileDeck', 'inventoryCard', 'actionCard', 'chatCard', 'achCard', 'soloRoleBar', 'missionGuide'].forEach(restoreElement);
+    openDrawerKey = key;
+
+    const backdrop = document.getElementById('fpDrawerBackdrop');
+    const titleEl = document.getElementById('fpDrawerTitle');
+    const bodyEl = document.getElementById('fpDrawerBody');
+    if (!backdrop || !bodyEl || !titleEl) return;
+
+    const titles = {
+      npc: '💬 NPC 多輪心理戰博弈',
+      bag: '🎒 我的 RPG 道具欄',
+      market: '⚡ 技能工坊 · 槓桿 · 股市協作',
+      msg: '📡 團隊雷達與衛星定位集結',
+      action: '🎭 大螢幕即時角色舞台動作',
+      chat: '💭 全班聊天公評與表情貼',
+      quest: '📜 主線任務 · 職能切換 · 成就',
+      dev: '🛠️ leoopp 測試管理控制台',
+    };
+    titleEl.textContent = titles[key] || '🎮 RPG 遊戲面板';
+
+    if (key === 'npc' || key === 'market' || key === 'msg' || key === 'dev') {
+      switchTab(key);
+      renderV4Panels(true);
+      moveElementTo('v4MobileDeck', bodyEl);
+    } else if (key === 'bag') {
+      moveElementTo('inventoryCard', bodyEl);
+    } else if (key === 'action') {
+      moveElementTo('actionCard', bodyEl);
+    } else if (key === 'chat') {
+      moveElementTo('chatCard', bodyEl);
+    } else if (key === 'quest') {
+      moveElementTo('missionGuide', bodyEl);
+      moveElementTo('soloRoleBar', bodyEl);
+      moveElementTo('achCard', bodyEl);
+    }
+
+    document.querySelectorAll('#fpHudDock .fp-dock-btn').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.dock === key);
+    });
+    backdrop.classList.remove('hidden');
+  }
+
+  function applyImmersiveLayout() {
+    const stageWrap = document.getElementById('fpStageWrap');
+    const dockShell = document.getElementById('fpDockShell');
+    const dockEl = document.getElementById('fpHudDock');
+    const modalPortal = document.getElementById('fpModalPortal');
+    const btnFs = document.getElementById('btnHudFullscreen');
+    const btnLs = document.getElementById('btnHudLandscape');
+    if (!stageWrap) return;
+
+    const immersiveNow = isFullscreen || isLandscapeMode;
+    const portraitViewport = window.innerHeight > window.innerWidth;
+    const useCssRot = Boolean(isLandscapeMode && portraitViewport);
+
+    stageWrap.classList.toggle('is-immersive', immersiveNow);
+    stageWrap.classList.toggle('is-landscape-rot', useCssRot);
+    document.body.classList.toggle('is-fp-immersive', immersiveNow);
+
+    if (immersiveNow) {
+      if (dockEl && dockEl.parentElement !== stageWrap) stageWrap.appendChild(dockEl);
+      if (modalPortal) {
+        ['cutscenePanel', 'battlePanel', 'votePanel', 'triviaModal', 'storyModal'].forEach((id) =>
+          moveElementTo(id, modalPortal)
+        );
+      }
+      if (useClassicGrid) {
+        useClassicGrid = false;
+        stageWrap.classList.remove('hidden');
+        document.getElementById('fogCard')?.classList.add('v4-hidden-classic');
+        document.getElementById('exploreControls')?.classList.add('v4-hidden-classic');
+      }
+    } else {
+      closeDockDrawer();
+      if (dockEl && dockShell && dockEl.parentElement !== dockShell) dockShell.appendChild(dockEl);
+      ['cutscenePanel', 'battlePanel', 'votePanel', 'triviaModal', 'storyModal'].forEach(restoreElement);
+    }
+
+    if (btnFs) {
+      btnFs.textContent = immersiveNow ? '✖ 退出' : '⛶ 全螢幕';
+      btnFs.classList.toggle('is-active', isFullscreen && !isLandscapeMode);
+    }
+    if (btnLs) {
+      btnLs.textContent = isLandscapeMode ? '📱 直向' : '🔄 橫向';
+      btnLs.classList.toggle('is-active', isLandscapeMode);
+    }
+
+    requestAnimationFrame(() => fpEngine?.syncCanvasSize());
+  }
+
+  async function toggleFullscreenMode(targetLandscape = false) {
+    const stageWrap = document.getElementById('fpStageWrap');
+    if (!stageWrap) return;
+
+    if (targetLandscape) {
+      isLandscapeMode = !isLandscapeMode;
+      isFullscreen = isLandscapeMode;
+    } else {
+      if (isFullscreen || isLandscapeMode) {
+        isFullscreen = false;
+        isLandscapeMode = false;
+      } else {
+        isFullscreen = true;
+        isLandscapeMode = false;
+      }
+    }
+
+    try {
+      if (isFullscreen || isLandscapeMode) {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen().catch(() => {});
+        }
+        if (isLandscapeMode && screen.orientation?.lock) {
+          await screen.orientation.lock('landscape').catch(() => {});
+        }
+      } else {
+        if (screen.orientation?.unlock) {
+          try { screen.orientation.unlock(); } catch { /* ignore */ }
+        }
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen().catch(() => {});
+        }
+      }
+    } catch {
+      // iOS Safari / desktop preview cleanly falls back to CSS full-screen / rotated landscape
+    }
+
+    applyImmersiveLayout();
+  }
+
+  function updateContextualInteractBtn(target, inRange) {
+    const btn = document.getElementById('btnMcInteract');
+    if (!btn) return;
+    if (!target || target.kind !== 'node' || !target.node) {
+      btn.textContent = '✋ 互動 / 拾取';
+      btn.classList.remove('is-locked');
+      return;
+    }
+    const n = target.node;
+    const shortName = (n.itemLabel || n.title || '').replace(/^主線｜/, '').slice(0, 8);
+    btn.classList.add('is-locked');
+    if (n.type === 'npc') {
+      btn.textContent = inRange ? `💬 對話 ${shortName}` : `🚶 走去問 ${shortName}`;
+    } else if (n.type === 'trivia_chest') {
+      btn.textContent = inRange ? `📦 開箱 ${shortName}` : `🚶 去開 ${shortName}`;
+    } else if (n.type === 'pickup') {
+      btn.textContent = inRange ? `✋ 拾取 ${shortName}` : `🚶 走近拿 ${shortName}`;
+    } else {
+      btn.textContent = inRange ? `✋ 互動 ${shortName}` : `🚶 前往 ${shortName}`;
+    }
   }
 
   function ensureV4Dom() {
@@ -80,12 +320,27 @@ export function initMobileV4(ctxHooks) {
     fpSec.id = 'fpViewportSection';
     fpSec.className = 'card fp-viewport-section';
     fpSec.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;">
-        <div style="font-size:0.78rem; font-weight:800; color:var(--ink);">🧊 真 3D 第一人稱實景世界 <span style="font-weight:500; color:var(--ink-muted);">（觸控滑動 360° 環視牆面、看板與同學）</span></div>
-        <button id="btnToggleFogView" type="button" class="btn btn-sm" style="padding:3px 9px; font-size:0.7rem;">🗺 切換 5×5 平面圖</button>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px; flex-wrap:wrap;">
+        <div style="font-size:0.76rem; font-weight:800; color:var(--ink);">🧊 真 3D 實景探索 <span style="font-weight:500; color:var(--ink-muted);">（點擊 3D 物件可直接拿取｜右上切換橫向全螢幕）</span></div>
+        <span style="font-size:0.68rem; color:var(--ink-muted);">滑動轉向 360°</span>
       </div>
       <div class="fp-stage-wrap" id="fpStageWrap">
         <canvas id="fpCanvas" width="760" height="440" class="fp-canvas"></canvas>
+
+        <!-- 畫面內頂部 HUD（經濟指標＋全螢幕／橫向／2D／音效按鈕） -->
+        <div class="fp-hud-topbar" id="fpHudTopBar">
+          <button type="button" class="fp-hud-kpi-chip" id="fpHudKpiChip" title="查看任務與職能設定">載入中…</button>
+          <div class="fp-hud-win-btns">
+            <button type="button" class="fp-hud-pill-btn" id="btnHudSound" title="音效開關">🔊</button>
+            <button type="button" class="fp-hud-pill-btn" id="btnToggleFogView" title="切換 5×5 平面圖">🗺 2D</button>
+            <button type="button" class="fp-hud-pill-btn" id="btnHudLandscape" title="切換橫向全螢幕掌機模式">🔄 橫向</button>
+            <button type="button" class="fp-hud-pill-btn" id="btnHudFullscreen" title="切換全螢幕互動視角">⛶ 全螢幕</button>
+          </div>
+        </div>
+
+        <div id="fpHudToast" class="fp-hud-toast hidden"></div>
+
+        <!-- 左下 Minecraft PE 半透明移動鍵 -->
         <div class="mc-dpad" id="mcDpad">
           <button type="button" class="mc-key mc-up" data-mc-fwd="1" data-mc-str="0" aria-label="前進">▲</button>
           <button type="button" class="mc-key mc-left" data-mc-fwd="0" data-mc-str="-1" aria-label="左移">◀</button>
@@ -93,13 +348,43 @@ export function initMobileV4(ctxHooks) {
           <button type="button" class="mc-key mc-right" data-mc-fwd="0" data-mc-str="1" aria-label="右移">▶</button>
           <button type="button" class="mc-key mc-down" data-mc-fwd="-1" data-mc-str="0" aria-label="後退">▼</button>
         </div>
+
+        <!-- 右下視角轉向＋3D 目標動態拿取按鈕 -->
         <div class="mc-right-pad">
           <div style="display:flex; gap:6px;">
             <button type="button" class="mc-turn-btn" id="btnMcTurnLeft" title="向左轉 45°">↺</button>
             <button type="button" class="mc-turn-btn" id="btnMcTurnRight" title="向右轉 45°">↻</button>
           </div>
-          <button type="button" class="mc-act-btn" id="btnMcInteract">🖐 互動 / 對話</button>
-          <button type="button" class="mc-act-btn mc-pin-btn" id="btnMcQuickPin">🧭 導航主線目標</button>
+          <button type="button" class="mc-act-btn" id="btnMcInteract">✋ 互動 / 拾取</button>
+          <button type="button" class="mc-act-btn mc-pin-btn" id="btnMcQuickPin">🧭 導航主線</button>
+        </div>
+
+        <!-- 全螢幕內建功能視窗（點下方 Dock 開啟） -->
+        <div class="fp-drawer-backdrop hidden" id="fpDrawerBackdrop">
+          <div class="fp-drawer-card">
+            <div class="fp-drawer-head">
+              <span id="fpDrawerTitle">🎒 遊戲視窗</span>
+              <button type="button" class="fp-hud-pill-btn" id="btnFpDrawerClose">✖ 回到 3D 畫面</button>
+            </div>
+            <div class="fp-drawer-body" id="fpDrawerBody"></div>
+          </div>
+        </div>
+
+        <!-- 全螢幕內建劇場／對戰／投票／問答／史料彈窗掛載區 -->
+        <div class="fp-modal-portal" id="fpModalPortal"></div>
+      </div>
+
+      <!-- 內嵌畫面下方／全螢幕畫面內底部快捷 HUD 工具列 -->
+      <div class="fp-dock-shell" id="fpDockShell">
+        <div class="fp-hud-dock" id="fpHudDock">
+          <button type="button" class="fp-dock-btn" data-dock="npc">💬 NPC</button>
+          <button type="button" class="fp-dock-btn" id="fpDockBtnBag" data-dock="bag">🎒 背包 <span class="fp-dock-badge" id="fpDockBagCount">2</span></button>
+          <button type="button" class="fp-dock-btn" data-dock="market">⚡ 技能/股</button>
+          <button type="button" class="fp-dock-btn" data-dock="msg">📡 團隊</button>
+          <button type="button" class="fp-dock-btn" data-dock="action">🎭 動作</button>
+          <button type="button" class="fp-dock-btn" data-dock="chat">💭 公評</button>
+          <button type="button" class="fp-dock-btn" data-dock="quest">📜 任務</button>
+          <button type="button" class="fp-dock-btn hidden" id="fpDockBtnDev" data-dock="dev">🛠️ leoopp</button>
         </div>
       </div>
     `;
@@ -146,15 +431,25 @@ export function initMobileV4(ctxHooks) {
       onTurn: (yaw) => {
         getClient()?.send({ type: 'player_turn', yaw });
       },
-      onInteract: () => {
-        getClient()?.send({ type: 'player_interact' });
+      onInteract: (target) => {
+        getClient()?.send({
+          type: 'player_interact',
+          nodeId: target?.node?.id || target?.id || undefined,
+        });
       },
-      onOpenNpcChat: (npcId) => {
+      onOpenNpcChat: (npcId, nodeId) => {
         selectedNpcId = npcId;
         switchTab('npc');
         renderV4Panels(true);
-        getClient()?.send({ type: 'player_interact' });
-        showToast(`已對準【${NPC_PUBLIC_CAST[npcId]?.name || npcId}】，下方可直接輸入任何話或挑問題試探！`, 'good');
+        getClient()?.send({ type: 'player_interact', nodeId: nodeId || undefined });
+        const note = `已對準【${NPC_PUBLIC_CAST[npcId]?.name || npcId}】，點下方 NPC 即可隨時自由對話或試探！`;
+        showToast(note, 'good');
+        showHudToast(note, 'good');
+      },
+      onTargetChange: updateContextualInteractBtn,
+      onStatusToast: (txt, tone) => {
+        showToast(txt, tone || 'info');
+        showHudToast(txt, tone || 'info');
       },
     });
 
@@ -212,28 +507,84 @@ export function initMobileV4(ctxHooks) {
       targets.sort((a, b) => Math.hypot(a.c - me.c, a.r - me.r) - Math.hypot(b.c - me.c, b.r - me.r));
       const pick = (me.holdingItem ? targets.find((n) => n.type === 'relay') : null) || targets[0];
       if (!pick) {
-        showToast('🎉 本幕主要現場目標均已解鎖！可轉往中央傳送點或打開下方分頁。', 'good');
+        const msg = '🎉 本幕主要現場目標均已解鎖！可轉往中央傳送點或開啟下方按鈕。';
+        showToast(msg, 'good');
+        showHudToast(msg, 'good');
         return;
       }
       fpEngine.setWaypoint({ c: pick.c, r: pick.r, label: pick.title, kind: 'quest' });
       fpEngine.targetYaw = Math.atan2(pick.r + 0.5 - (me.r + 0.5), pick.c + 0.5 - (me.c + 0.5));
       fpEngine.sendYawThrottled();
-      showToast(`🧭 已設定導航目標【${pick.title}】，鏡頭已轉正！跟著藍色光束走吧`, 'good');
+      const msg = `🧭 已設定導航目標【${pick.title}】，鏡頭已轉正！點該 3D 物件還可直接走過去`;
+      showToast(msg, 'good');
+      showHudToast(msg, 'good');
     });
 
     document.getElementById('btnToggleFogView')?.addEventListener('click', () => {
+      if (isFullscreen || isLandscapeMode) {
+        isFullscreen = false;
+        isLandscapeMode = false;
+        applyImmersiveLayout();
+      }
       useClassicGrid = !useClassicGrid;
       const fogCard = document.getElementById('fogCard');
       const exploreCtrl = document.getElementById('exploreControls');
       const fpWrap = document.getElementById('fpStageWrap');
+      const dockShell = document.getElementById('fpDockShell');
       if (fpWrap) fpWrap.classList.toggle('hidden', useClassicGrid);
+      if (dockShell) dockShell.classList.toggle('hidden', useClassicGrid);
       if (fogCard) fogCard.classList.toggle('v4-hidden-classic', !useClassicGrid);
       if (exploreCtrl) exploreCtrl.classList.toggle('v4-hidden-classic', !useClassicGrid);
       const btn = document.getElementById('btnToggleFogView');
-      if (btn) btn.textContent = useClassicGrid ? '👁 切回第一人稱' : '🗺 切換 5×5 平面圖';
+      if (btn) btn.textContent = useClassicGrid ? '👁 3D' : '🗺 2D';
+      const secTitle = document.querySelector('#fpViewportSection > div:first-child');
+      if (secTitle && !document.getElementById('btnRestore3DInline')) {
+        const backBtn = document.createElement('button');
+        backBtn.id = 'btnRestore3DInline';
+        backBtn.type = 'button';
+        backBtn.className = 'btn btn-sm btn-primary';
+        backBtn.style.cssText = 'padding:3px 8px; font-size:0.7rem;';
+        backBtn.textContent = '👁 切回真 3D 畫面';
+        backBtn.addEventListener('click', () => document.getElementById('btnToggleFogView')?.click());
+        secTitle.appendChild(backBtn);
+      }
+      const rb = document.getElementById('btnRestore3DInline');
+      if (rb) rb.style.display = useClassicGrid ? 'inline-flex' : 'none';
     });
 
-    // 預設隱藏舊的平面小格子＆十字鍵（點上方按鈕可切回），聚焦乾淨 Minecraft 第一人稱
+    document.getElementById('btnHudFullscreen')?.addEventListener('click', () => toggleFullscreenMode(false));
+    document.getElementById('btnHudLandscape')?.addEventListener('click', () => toggleFullscreenMode(true));
+    document.getElementById('btnHudSound')?.addEventListener('click', () => {
+      soundMuted = !soundMuted;
+      fpEngine?.setSoundMuted(soundMuted);
+      const btn = document.getElementById('btnHudSound');
+      if (btn) btn.textContent = soundMuted ? '🔇' : '🔊';
+      showHudToast(soundMuted ? '已靜音手機 3D 音效' : '🔊 已開啟 3D 互動音效', 'info');
+    });
+    document.getElementById('fpHudKpiChip')?.addEventListener('click', () => {
+      if (isFullscreen || isLandscapeMode) {
+        openDockDrawer('quest');
+      } else {
+        toggleFullscreenMode(false);
+        openDockDrawer('quest');
+      }
+    });
+    document.getElementById('btnFpDrawerClose')?.addEventListener('click', closeDockDrawer);
+    document.getElementById('fpHudDock')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-dock]');
+      if (!btn) return;
+      fpEngine?.playSfx('ui');
+      openDockDrawer(btn.dataset.dock);
+    });
+
+    window.addEventListener('resize', () => {
+      if (isFullscreen || isLandscapeMode) applyImmersiveLayout();
+    });
+    document.addEventListener('fullscreenchange', () => {
+      requestAnimationFrame(() => fpEngine?.syncCanvasSize());
+    });
+
+    // 預設隱藏舊的平面小格子＆十字鍵（點上方 🗺 2D 可切回），聚焦乾淨 Minecraft 第一人稱
     document.getElementById('fogCard')?.classList.add('v4-hidden-classic');
     document.getElementById('exploreControls')?.classList.add('v4-hidden-classic');
   }
@@ -260,6 +611,28 @@ export function initMobileV4(ctxHooks) {
 
   function renderCorpHud(state, me) {
     const hud = document.getElementById('v4CorpHud');
+    const roleInfo = ROLES[me?.role] || ROLES.hardware;
+    const bagItems = Array.from(new Set([
+      ...(me?.holdingItem ? [me.holdingItem] : []),
+      ...(me?.inventory || ['turtleneck', 'idea_note']),
+      ...(state?.teamInventory || []),
+    ])).filter((id) => ITEMS[id]);
+
+    const kpiChip = document.getElementById('fpHudKpiChip');
+    if (kpiChip && me) {
+      kpiChip.innerHTML = `
+        <span class="hud-role-tag" style="background:${escapeHtml(roleInfo.color || '#438CC8')};">${escapeHtml(roleInfo.shortTag || '組員')}</span>
+        <span>💰$${me.cash ?? 35}M</span>
+        <span>📈${me.valuationMult ?? 1}x</span>
+        <span>🔧Lv.${me.techMoat || 1}</span>
+        <span>🏛${me.boardEquity || 8}%</span>
+      `;
+    }
+    const bagBadge = document.getElementById('fpDockBagCount');
+    if (bagBadge) bagBadge.textContent = String(bagItems.length);
+    const devDockBtn = document.getElementById('fpDockBtnDev');
+    if (devDockBtn && me) devDockBtn.classList.toggle('hidden', !me.isDev);
+
     if (!hud || !me) return;
     const tier = LEVERAGE_TIERS[Math.min(10, Math.max(0, me.leverageLevel || 0))];
     const auth = me.authority ? AUTHORITIES[me.authority] : null;
@@ -855,6 +1228,15 @@ export function initMobileV4(ctxHooks) {
     ensureV4Dom();
     document.getElementById('fogCard')?.classList.toggle('v4-hidden-classic', !useClassicGrid);
     document.getElementById('exploreControls')?.classList.toggle('v4-hidden-classic', !useClassicGrid);
+
+    if (
+      (isFullscreen || isLandscapeMode) &&
+      openDrawerKey &&
+      (state.phase === 'cutscene' || state.phase === 'battle' || state.phase === 'voting')
+    ) {
+      closeDockDrawer();
+    }
+
     fpEngine?.syncFromMe(me);
     renderStoryBrief(state, me);
     renderCorpHud(state, me);
@@ -903,7 +1285,10 @@ export function initMobileV4(ctxHooks) {
     if (!msg) return false;
     if (msg.type === 'npc_reply') {
       npcChatsLocal[msg.npcId] = msg.history || [];
-      if (msg.effectText) showToast(msg.effectText, 'info');
+      if (msg.effectText) {
+        showToast(msg.effectText, 'info');
+        showHudToast(msg.effectText, 'info');
+      }
       renderV4Panels(true);
       return true;
     }
@@ -911,7 +1296,9 @@ export function initMobileV4(ctxHooks) {
       dmInbox.unshift(msg.dm);
       if (dmInbox.length > 24) dmInbox.length = 24;
       if (msg.dm.fromUid !== getMyUid()) {
-        showToast(`💬 ${msg.dm.fromName}：${msg.dm.text.slice(0, 28)}`, msg.dm.pin ? 'good' : 'info');
+        const t = `💬 ${msg.dm.fromName}：${msg.dm.text.slice(0, 28)}`;
+        showToast(t, msg.dm.pin ? 'good' : 'info');
+        showHudToast(t, msg.dm.pin ? 'good' : 'info');
       }
       renderV4Panels(true);
       return true;
@@ -919,12 +1306,14 @@ export function initMobileV4(ctxHooks) {
     if (msg.type === 'train_result') {
       lastTrainBanner = msg.message || '';
       showToast(msg.message, msg.ok ? 'good' : 'warn');
+      showHudToast(msg.message, msg.ok ? 'good' : 'warn');
       renderV4Panels(true);
       return true;
     }
     if (msg.type === 'skill_drill_result') {
       lastSkillBanner = msg.message || '';
       showToast(msg.message, msg.ok ? 'good' : 'warn');
+      showHudToast(msg.message, msg.ok ? 'good' : 'warn');
       renderV4Panels(true);
       return true;
     }
@@ -936,9 +1325,20 @@ export function initMobileV4(ctxHooks) {
     return false;
   }
 
+  function onNodeCollected3D(node, opts = {}) {
+    if (!node || !fpEngine) return;
+    fpEngine.triggerPickupFx(node, () => {
+      pulseBackpackBadge();
+    });
+    const label = opts.customText || `✨ 取得【${node.itemLabel || node.title}】！已收入道具欄`;
+    showHudToast(label, 'good');
+  }
+
   return {
     onStateUpdate: () => renderV4Panels(false),
     handleMessage: handleV4Message,
     getFpEngine: () => fpEngine,
+    onNodeCollected3D,
+    showHudToast,
   };
 }
