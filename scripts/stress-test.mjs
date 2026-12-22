@@ -80,6 +80,21 @@ async function run() {
   assert.equal(rMobile3d.status, 200, '/js/mobile-3d.js must return 200');
   const rThreeBad = await fetch(`http://localhost:${PORT}/vendor/three/three.cjs`);
   assert.equal(rThreeBad.status, 404, 'Disallowed vendor file must return 404');
+  for (const texName of [
+    'tex_wall_garage.jpg',
+    'tex_wall_office.jpg',
+    'tex_wall_mac_studio.jpg',
+    'tex_wall_boardroom.jpg',
+    'tex_wall_next_tech.jpg',
+    'tex_wall_pixar_music.jpg',
+    'tex_wall_apple_store.jpg',
+    'tex_wall_keynote.jpg',
+    'tex_floor_garage_wood.jpg',
+    'tex_floor_campus_stone.jpg',
+  ]) {
+    const rTex = await fetch(`http://localhost:${PORT}/assets/tex3d/${texName}`);
+    assert.equal(rTex.status, 200, `/assets/tex3d/${texName} must return 200`);
+  }
 
   // 1. 連接 Host
   const hostWs = await connectWs();

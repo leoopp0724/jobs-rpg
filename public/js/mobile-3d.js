@@ -1,11 +1,14 @@
-// True WebGL 3D Stylized Storybook World Engine (Three.js)
-// Maps the 32x16 multi-room campus 1:1 into continuous 60fps 3D space with architectural props,
-// mounted gallery murals, animated NPC/teammate standees, dynamic gates, and pixel-locked HUD projection.
+// True WebGL 3D Stylized Architectural World Engine (Three.js + Nanobanana3 Orthographic Wall & Floor Textures)
+// Uses continuous world-space UVs (ZERO museum picture frames, ZERO perspective squishing) so walking closer,
+// backing up, or strafing produces authentic 3D depth parallax against richly illustrated walls & 3D furniture.
 import * as THREE from '/vendor/three/three.module.js';
-import { GRID, ROLES, CHARACTERS, ACTS, FP_SCENES, UI_ICONS } from './game-data.js';
+import { GRID, ROLES, CHARACTERS, ACTS, UI_ICONS } from './game-data.js';
 
 export const TILE_SIZE = 2.4;
-export const WALL_HEIGHT = 3.9;
+export const WALL_HEIGHT = 3.85;
+const WALL_TEX_ASPECT = 16 / 9;
+const WALL_BAY_WIDTH = WALL_HEIGHT * WALL_TEX_ASPECT; // ~6.84m natural aspect span per full 16:9 wall elevation
+const FLOOR_TILE_SPAN = TILE_SIZE * 1.6;
 
 export class Jobs3DWorld {
   constructor(glCanvas) {
@@ -19,34 +22,36 @@ export class Jobs3DWorld {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.05;
+
+    this.maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy?.() || 1);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#EFE7D8');
-    this.scene.fog = new THREE.Fog('#EFE7D8', 22, 68);
+    this.scene.background = new THREE.Color('#EAE1D0');
+    this.scene.fog = new THREE.Fog('#EAE1D0', 26, 78);
 
     const w = Math.max(320, glCanvas.clientWidth || glCanvas.width || 760);
     const h = Math.max(200, glCanvas.clientHeight || glCanvas.height || 440);
-    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.15, 110);
+    this.camera = new THREE.PerspectiveCamera(64, w / h, 0.15, 130);
     this.renderer.setSize(w, h, false);
 
     this.texLoader = new THREE.TextureLoader();
     this.texCache = new Map();
-    this.procTex = this.buildProceduralTextures();
+    this.textures = this.initTextures();
 
+    this.skyGroup = new THREE.Group();
     this.worldGroup = new THREE.Group();
     this.dynamicGroup = new THREE.Group();
-    this.scene.add(this.worldGroup);
-    this.scene.add(this.dynamicGroup);
+    this.scene.add(this.skyGroup, this.worldGroup, this.dynamicGroup);
 
-    // 柔和簡報繪本三點光源
-    this.hemiLight = new THREE.HemisphereLight(0xfffaf0, 0xcab89c, 1.15);
+    // 柔和暖日光環境照明（與繪本手繪牆面貼圖融合）
+    this.hemiLight = new THREE.HemisphereLight(0xfff9ef, 0xc9b9a3, 1.48);
     this.scene.add(this.hemiLight);
-    this.sunLight = new THREE.DirectionalLight(0xfff4df, 1.1);
-    this.sunLight.position.set(28, 46, 22);
+    this.sunLight = new THREE.DirectionalLight(0xfff2dc, 0.95);
+    this.sunLight.position.set(28, 48, 24);
     this.scene.add(this.sunLight);
-    this.fillLight = new THREE.DirectionalLight(0xc9dcf5, 0.42);
-    this.fillLight.position.set(-22, 18, -16);
+    this.fillLight = new THREE.DirectionalLight(0xd5e3f7, 0.58);
+    this.fillLight.position.set(-24, 18, -18);
     this.scene.add(this.fillLight);
 
     this.builtActNum = 0;
@@ -56,10 +61,9 @@ export class Jobs3DWorld {
     this.sealedSet = new Set();
     this.lockedGateSet = new Set();
 
-    // 動態追蹤物件快取（平滑插值走動 + 動畫）
-    this.playerVisuals = new Map(); // uid -> { group, sprite, ring, curX, curZ, roleId }
-    this.nodeVisuals = new Map();   // nodeId -> { group, mesh, sprite, ring }
-    this.animatedProps = [];        // 旋轉／飄浮道具（Pirate flag, G4 Cube, iPod disc...）
+    this.playerVisuals = new Map();
+    this.nodeVisuals = new Map();
+    this.animatedProps = [];
     this.waypointMesh = null;
     this.pinMeshes = new Map();
 
@@ -67,7 +71,7 @@ export class Jobs3DWorld {
     this._lookTarget = new THREE.Vector3();
   }
 
-  getTexture(url) {
+  getSpriteTexture(url) {
     if (!url) return null;
     if (!this.texCache.has(url)) {
       const tex = this.texLoader.load(url);
@@ -79,85 +83,71 @@ export class Jobs3DWorld {
     return this.texCache.get(url);
   }
 
-  buildProceduralTextures() {
-    const makeCanvas = (size = 256) => {
+  loadWallTexture(url) {
+    const tex = this.texLoader.load(url);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = this.maxAnisotropy;
+    return tex;
+  }
+
+  loadFloorTexture(url) {
+    const tex = this.texLoader.load(url);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = this.maxAnisotropy;
+    return tex;
+  }
+
+  initTextures() {
+    const makeCanvas = (w = 256, h = 256) => {
       const c = document.createElement('canvas');
-      c.width = size;
-      c.height = size;
+      c.width = w;
+      c.height = h;
       return [c, c.getContext('2d')];
     };
-    const wrapTex = (c, repX = 1, repY = 1) => {
+    const wrapCanvasTex = (c, repX = true, repY = true) => {
       const t = new THREE.CanvasTexture(c);
       t.colorSpace = THREE.SRGBColorSpace;
-      t.wrapS = THREE.RepeatWrapping;
-      t.wrapT = THREE.RepeatWrapping;
-      t.repeat.set(repX, repY);
+      t.wrapS = repX ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+      t.wrapT = repY ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+      t.anisotropy = this.maxAnisotropy;
       return t;
     };
 
-    // 1. 暖色車庫木地板／工作檯木紋
-    const [woodC, woodCtx] = makeCanvas(256);
-    woodCtx.fillStyle = '#B8926A';
-    woodCtx.fillRect(0, 0, 256, 256);
-    for (let y = 0; y < 256; y += 32) {
-      woodCtx.fillStyle = y % 64 === 0 ? 'rgba(90, 56, 30, 0.14)' : 'rgba(255, 240, 215, 0.10)';
-      woodCtx.fillRect(0, y, 256, 30);
-      woodCtx.fillStyle = '#6E4828';
-      woodCtx.fillRect(0, y + 30, 256, 2);
-    }
-
-    // 2. 簡報米白建築地磚（園區公共廣場）
-    const [tileC, tileCtx] = makeCanvas(256);
-    tileCtx.fillStyle = '#EAE2D2';
-    tileCtx.fillRect(0, 0, 256, 256);
-    tileCtx.strokeStyle = 'rgba(32, 35, 38, 0.14)';
-    tileCtx.lineWidth = 3;
-    tileCtx.strokeRect(2, 2, 124, 124);
-    tileCtx.strokeRect(130, 2, 124, 124);
-    tileCtx.strokeRect(2, 130, 124, 124);
-    tileCtx.strokeRect(130, 130, 124, 124);
-
-    // 3. 博物館亮白展廳地磚（Cube / Apple Store / Keynote）
-    const [marbleC, marbleCtx] = makeCanvas(256);
-    marbleCtx.fillStyle = '#ECEFF4';
-    marbleCtx.fillRect(0, 0, 256, 256);
-    marbleCtx.strokeStyle = 'rgba(90, 104, 124, 0.16)';
-    marbleCtx.lineWidth = 2;
-    marbleCtx.strokeRect(2, 2, 252, 252);
-
-    // 4. NeXT 工業深灰石板
-    const [slateC, slateCtx] = makeCanvas(256);
-    slateCtx.fillStyle = '#303642';
+    // 1. Dark slate stage floor (NeXT & Keynote auditorium)
+    const [slateC, slateCtx] = makeCanvas(512, 512);
+    slateCtx.fillStyle = '#2B303A';
+    slateCtx.fillRect(0, 0, 512, 512);
+    slateCtx.fillStyle = 'rgba(255,255,255,0.03)';
     slateCtx.fillRect(0, 0, 256, 256);
-    slateCtx.strokeStyle = 'rgba(130, 163, 145, 0.25)';
-    slateCtx.lineWidth = 2;
-    slateCtx.strokeRect(4, 4, 248, 248);
+    slateCtx.fillRect(256, 256, 256, 256);
+    slateCtx.strokeStyle = 'rgba(130, 163, 145, 0.24)';
+    slateCtx.lineWidth = 4;
+    slateCtx.strokeRect(2, 2, 252, 252);
+    slateCtx.strokeRect(258, 258, 252, 252);
+    slateCtx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    slateCtx.strokeRect(258, 2, 252, 252);
+    slateCtx.strokeRect(2, 258, 252, 252);
 
-    // 5. 牆面繪本壓條貼圖（暖白粉牆＋木質腰帶＋深墨頂線）
-    const makeWallTex = (topCol, trimCol, wainscotCol) => {
-      const [wc, wctx] = makeCanvas(256);
-      wctx.fillStyle = topCol;
-      wctx.fillRect(0, 0, 256, 256);
-      // 頂部建築簷條
-      wctx.fillStyle = '#24272E';
-      wctx.fillRect(0, 0, 256, 12);
-      wctx.fillStyle = trimCol;
-      wctx.fillRect(0, 12, 256, 10);
-      // 垂直建築分格線（簡報插畫線條感）
-      wctx.fillStyle = 'rgba(32, 35, 38, 0.08)';
-      wctx.fillRect(0, 0, 3, 256);
-      wctx.fillRect(253, 0, 3, 256);
-      // 下半部護牆板
-      wctx.fillStyle = wainscotCol;
-      wctx.fillRect(0, 178, 256, 78);
-      wctx.fillStyle = 'rgba(32, 35, 38, 0.28)';
-      wctx.fillRect(0, 175, 256, 4);
-      wctx.fillRect(0, 244, 256, 12);
-      return wrapTex(wc, 1, 1);
-    };
+    // 2. Ceiling architectural wood/coffer plaster texture
+    const [ceilC, ceilCtx] = makeCanvas(256, 256);
+    ceilCtx.fillStyle = '#EFE7D8';
+    ceilCtx.fillRect(0, 0, 256, 256);
+    ceilCtx.strokeStyle = 'rgba(90, 68, 46, 0.16)';
+    ceilCtx.lineWidth = 6;
+    ceilCtx.strokeRect(6, 6, 244, 244);
+    ceilCtx.fillStyle = 'rgba(255, 248, 224, 0.45)';
+    ceilCtx.fillRect(24, 24, 208, 208);
 
-    // 6. 2x2 產品矩陣白板（1997 作戰室核心史料實體！）
-    const [wbC, wbCtx] = makeCanvas(512);
+    // 3. 2x2 Product Matrix whiteboard texture
+    const [wbC, wbCtx] = makeCanvas(512, 512);
     wbCtx.fillStyle = '#FBF9F4';
     wbCtx.fillRect(0, 0, 512, 512);
     wbCtx.strokeStyle = '#202326';
@@ -174,7 +164,6 @@ export class Jobs3DWorld {
     wbCtx.textAlign = 'center';
     wbCtx.fillText('1997 產品 2×2 大減法', 256, 56);
     wbCtx.fillStyle = '#F47742';
-    wbCtx.font = 'bold 36px "Noto Sans TC", sans-serif';
     wbCtx.fillText('消費級 桌機 (iMac)', 146, 195);
     wbCtx.fillStyle = '#438CC8';
     wbCtx.fillText('專業級 桌機 (PowerMac)', 366, 195);
@@ -183,15 +172,26 @@ export class Jobs3DWorld {
     wbCtx.fillStyle = '#7E57C2';
     wbCtx.fillText('專業級 可攜 (PowerBook)', 366, 390);
 
-    // 7. Mac 團隊海盜旗幟
-    const [pirC, pirCtx] = makeCanvas(256);
+    // 4. Apple II retro CRT monitor UI screen
+    const [crtC, crtCtx] = makeCanvas(256, 192);
+    crtCtx.fillStyle = '#0D2114';
+    crtCtx.fillRect(0, 0, 256, 192);
+    crtCtx.fillStyle = '#53F28A';
+    crtCtx.font = 'bold 20px monospace';
+    crtCtx.fillText('APPLE ][ INTEGER', 14, 34);
+    crtCtx.font = '15px monospace';
+    crtCtx.fillText('10 PRINT "THINK DIFF"', 14, 68);
+    crtCtx.fillText('20 GOTO 10', 14, 94);
+    crtCtx.fillText(']RUN_', 14, 128);
+
+    // 5. Mac Pirate Flag texture
+    const [pirC, pirCtx] = makeCanvas(256, 256);
     pirCtx.fillStyle = '#1D2129';
     pirCtx.fillRect(0, 0, 256, 256);
     pirCtx.fillStyle = '#FFFFFF';
     pirCtx.beginPath();
     pirCtx.arc(128, 105, 42, 0, Math.PI * 2);
     pirCtx.fill();
-    // Rainbow Apple patch eye
     pirCtx.fillStyle = '#F47742';
     pirCtx.beginPath();
     pirCtx.arc(110, 98, 10, 0, Math.PI * 2);
@@ -209,65 +209,140 @@ export class Jobs3DWorld {
     pirCtx.lineTo(64, 210);
     pirCtx.stroke();
 
-    // 8. 封鎖鋼鐵鐵捲門條紋
-    const [shutC, shutCtx] = makeCanvas(256);
+    // 6. Sealed steel shutter & locked doorway holographic barrier
+    const [shutC, shutCtx] = makeCanvas(512, 512);
     shutCtx.fillStyle = '#242730';
-    shutCtx.fillRect(0, 0, 256, 256);
-    shutCtx.fillStyle = '#8F312A';
-    for (let x = -256; x < 512; x += 48) {
+    shutCtx.fillRect(0, 0, 512, 512);
+    for (let y = 0; y < 512; y += 32) {
+      shutCtx.fillStyle = 'rgba(255,255,255,0.06)';
+      shutCtx.fillRect(0, y, 512, 4);
+    }
+    shutCtx.fillStyle = 'rgba(176, 52, 42, 0.72)';
+    for (let x = -512; x < 1024; x += 72) {
       shutCtx.beginPath();
       shutCtx.moveTo(x, 0);
-      shutCtx.lineTo(x + 24, 0);
-      shutCtx.lineTo(x - 104, 256);
-      shutCtx.lineTo(x - 128, 256);
+      shutCtx.lineTo(x + 32, 0);
+      shutCtx.lineTo(x - 160, 512);
+      shutCtx.lineTo(x - 192, 512);
       shutCtx.closePath();
       shutCtx.fill();
     }
 
-    // 9. 紅色科技封鎖門欄柵
-    const [gateC, gateCtx] = makeCanvas(256);
+    const [gateC, gateCtx] = makeCanvas(256, 256);
     gateCtx.clearRect(0, 0, 256, 256);
-    gateCtx.fillStyle = 'rgba(217, 84, 70, 0.24)';
+    gateCtx.fillStyle = 'rgba(217, 84, 70, 0.22)';
     gateCtx.fillRect(0, 0, 256, 256);
     gateCtx.fillStyle = 'rgba(217, 84, 70, 0.88)';
     for (let x = 18; x < 256; x += 44) {
-      gateCtx.fillRect(x, 0, 14, 256);
+      gateCtx.fillRect(x, 0, 12, 256);
     }
-    gateCtx.fillRect(0, 12, 256, 16);
-    gateCtx.fillRect(0, 122, 256, 12);
-    gateCtx.fillRect(0, 228, 256, 16);
+    gateCtx.fillRect(0, 10, 256, 14);
+    gateCtx.fillRect(0, 120, 256, 12);
+    gateCtx.fillRect(0, 230, 256, 14);
+
+    // 7. 2007 Keynote Main Stage Banner
+    const [keyC, keyCtx] = makeCanvas(512, 256);
+    const kg = keyCtx.createLinearGradient(0, 0, 0, 256);
+    kg.addColorStop(0, '#0D1017');
+    kg.addColorStop(1, '#1A2434');
+    keyCtx.fillStyle = kg;
+    keyCtx.fillRect(0, 0, 512, 256);
+    keyCtx.strokeStyle = 'rgba(244, 200, 76, 0.45)';
+    keyCtx.lineWidth = 4;
+    keyCtx.strokeRect(10, 10, 492, 236);
+    keyCtx.fillStyle = '#F6F1E7';
+    keyCtx.font = '800 32px "Noto Sans TC", sans-serif';
+    keyCtx.textAlign = 'center';
+    keyCtx.fillText('ONE MORE THING…', 256, 108);
+    keyCtx.fillStyle = '#F4C84C';
+    keyCtx.font = '700 20px "Noto Sans TC", sans-serif';
+    keyCtx.fillText('STEVE JOBS: THE INNOVATION PARADOX', 256, 158);
 
     return {
-      wood: wrapTex(woodC, 1, 1),
-      tile: wrapTex(tileC, 1, 1),
-      marble: wrapTex(marbleC, 1, 1),
-      slate: wrapTex(slateC, 1, 1),
-      wallWarm: makeWallTex('#F3EDE1', '#E5B75D', '#9B754E'),
-      wallCool: makeWallTex('#E7EEF7', '#438CC8', '#4B678C'),
-      wallDark: makeWallTex('#2C333F', '#82A391', '#1E232B'),
-      wallHall: makeWallTex('#F5EFE5', '#F47742', '#7D6048'),
-      whiteboard: wrapTex(wbC, 1, 1),
-      pirateFlag: wrapTex(pirC, 1, 1),
-      shutter: wrapTex(shutC, 1, 1),
-      gateHolo: wrapTex(gateC, 1, 1),
+      // Nanobanana3 繪製的正視無接縫牆面貼圖
+      wallGarage: this.loadWallTexture('/assets/tex3d/tex_wall_garage.jpg'),
+      wallOffice: this.loadWallTexture('/assets/tex3d/tex_wall_office.jpg'),
+      wallMac: this.loadWallTexture('/assets/tex3d/tex_wall_mac_studio.jpg'),
+      wallBoardroom: this.loadWallTexture('/assets/tex3d/tex_wall_boardroom.jpg'),
+      wallNext: this.loadWallTexture('/assets/tex3d/tex_wall_next_tech.jpg'),
+      wallPixarMusic: this.loadWallTexture('/assets/tex3d/tex_wall_pixar_music.jpg'),
+      wallStore: this.loadWallTexture('/assets/tex3d/tex_wall_apple_store.jpg'),
+      wallKeynote: this.loadWallTexture('/assets/tex3d/tex_wall_keynote.jpg'),
+      // 地板貼圖
+      floorWood: this.loadFloorTexture('/assets/tex3d/tex_floor_garage_wood.jpg'),
+      floorStone: this.loadFloorTexture('/assets/tex3d/tex_floor_campus_stone.jpg'),
+      floorSlate: wrapCanvasTex(slateC, true, true),
+      // 天花板＆道具細節貼圖
+      ceiling: wrapCanvasTex(ceilC, true, true),
+      whiteboard: wrapCanvasTex(wbC, false, false),
+      appleCrt: wrapCanvasTex(crtC, false, false),
+      pirateFlag: wrapCanvasTex(pirC, false, false),
+      keynoteBanner: wrapCanvasTex(keyC, false, false),
+      shutter: wrapCanvasTex(shutC, true, false),
+      gateHolo: wrapCanvasTex(gateC, true, false),
     };
+  }
+
+  buildSkyDome(actNum) {
+    this.clearGroup(this.skyGroup);
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    if (actNum === 1) {
+      g.addColorStop(0, '#6FA2D4');
+      g.addColorStop(0.55, '#B8D4EA');
+      g.addColorStop(0.85, '#F2E7D3');
+      g.addColorStop(1, '#DCE2D0');
+    } else if (actNum === 2) {
+      g.addColorStop(0, '#4E6B94');
+      g.addColorStop(0.55, '#9EB5CC');
+      g.addColorStop(0.85, '#EAD5BE');
+      g.addColorStop(1, '#C9D0CE');
+    } else {
+      g.addColorStop(0, '#5F84B5');
+      g.addColorStop(0.6, '#BDD1E6');
+      g.addColorStop(0.88, '#F2EEE6');
+      g.addColorStop(1, '#D8DEE6');
+    }
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // 柔和繪本感日系淡雲朵
+    ctx.fillStyle = 'rgba(255, 252, 245, 0.45)';
+    const clouds = [[70, 88, 62], [190, 68, 78], [320, 96, 65], [440, 74, 72]];
+    for (const [cx, cy, r] of clouds) {
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, r, r * 0.32, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(95, 24, 16),
+      new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false })
+    );
+    dome.position.set((GRID.COLS * TILE_SIZE) / 2, 0, (GRID.ROWS * TILE_SIZE) / 2);
+    this.skyGroup.add(dome);
   }
 
   makeSignTexture(text, bgColor = '#202326', fgColor = '#F4C84C') {
     const c = document.createElement('canvas');
     c.width = 512;
-    c.height = 128;
+    c.height = 112;
     const ctx = c.getContext('2d');
     ctx.fillStyle = bgColor;
-    ctx.fillRect(0, 0, 512, 128);
+    ctx.fillRect(0, 0, 512, 112);
     ctx.strokeStyle = fgColor;
-    ctx.lineWidth = 8;
-    ctx.strokeRect(8, 8, 496, 112);
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, 496, 96);
     ctx.fillStyle = fgColor;
-    ctx.font = '800 40px "Noto Sans TC", sans-serif';
+    ctx.font = '800 34px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(text || '').slice(0, 18), 256, 66);
+    ctx.fillText(String(text || '').slice(0, 18), 256, 56);
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
@@ -275,12 +350,19 @@ export class Jobs3DWorld {
 
   getRoomThemeSpec(roomId = '') {
     const id = String(roomId || '');
-    if (id.includes('garage')) return { floor: 'wood', wall: 'wallWarm', roof: true, accent: '#C48E54' };
-    if (id.includes('mac')) return { floor: 'tile', wall: 'wallCool', roof: true, accent: '#438CC8' };
-    if (id.includes('lisa') || id.includes('pixar')) return { floor: 'wood', wall: 'wallHall', roof: true, accent: '#D67C49' };
-    if (id.includes('next') || id.includes('stage')) return { floor: 'slate', wall: 'wallDark', roof: false, accent: '#82A391' };
-    if (id.includes('cube') || id.includes('retail') || id.includes('ipod')) return { floor: 'marble', wall: 'wallCool', roof: false, accent: '#5D8AA8' };
-    return { floor: 'tile', wall: 'wallHall', roof: true, accent: '#C8A464' };
+    if (id.includes('garage')) return { floor: 'floorWood', wall: 'wallGarage', roof: true, woodTint: '#9C6B3F' };
+    if (id.includes('mac')) return { floor: 'floorStone', wall: 'wallMac', roof: true, woodTint: '#4B678C' };
+    if (id.includes('lisa') || id.includes('pixar') || id.includes('music')) {
+      return { floor: 'floorWood', wall: 'wallPixarMusic', roof: true, woodTint: '#9E6240' };
+    }
+    if (id.includes('boardroom') || id.includes('negotiation')) {
+      return { floor: 'floorStone', wall: 'wallBoardroom', roof: true, woodTint: '#5A3A24' };
+    }
+    if (id.includes('next')) return { floor: 'floorSlate', wall: 'wallNext', roof: true, woodTint: '#262D38' };
+    if (id.includes('stage')) return { floor: 'floorSlate', wall: 'wallKeynote', roof: true, woodTint: '#1B1E26' };
+    if (id.includes('cube') || id.includes('retail')) return { floor: 'floorStone', wall: 'wallStore', roof: false, woodTint: '#8FA2B2' };
+    if (id.includes('ipod')) return { floor: 'floorStone', wall: 'wallStore', roof: false, woodTint: '#6B8299' };
+    return { floor: 'floorStone', wall: 'wallOffice', roof: false, woodTint: '#8B6F4E' };
   }
 
   findRoomForCell(actDef, c, r) {
@@ -305,6 +387,34 @@ export class Jobs3DWorld {
     }
   }
 
+  // 把大量牆面／地板頂點依材質桶合併成精準 world-UV BufferGeometry，無接縫不拉扯且僅需極少 Draw Calls
+  createBatchBuilder() {
+    return { pos: [], norm: [], uv: [] };
+  }
+
+  pushQuad(bucket, p0, p1, p2, p3, normal, u0, v0, u1, v1) {
+    // Two triangles: (p0, p1, p2) & (p0, p2, p3)
+    const pts = [p0, p1, p2, p0, p2, p3];
+    const uvs = [
+      [u0, v0], [u1, v0], [u1, v1],
+      [u0, v0], [u1, v1], [u0, v1],
+    ];
+    for (let i = 0; i < 6; i++) {
+      bucket.pos.push(pts[i][0], pts[i][1], pts[i][2]);
+      bucket.norm.push(normal[0], normal[1], normal[2]);
+      bucket.uv.push(uvs[i][0], uvs[i][1]);
+    }
+  }
+
+  buildMeshFromBucket(bucket, material) {
+    if (!bucket.pos.length) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(bucket.pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(bucket.norm, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(bucket.uv, 2));
+    return new THREE.Mesh(geo, material);
+  }
+
   rebuildWorld(actNum, unlockedGates = [], sealedZones = []) {
     const actDef = ACTS[actNum];
     if (!actDef) return;
@@ -321,11 +431,11 @@ export class Jobs3DWorld {
     this.animatedProps = [];
     if (this.waypointMesh) this.waypointMesh = null;
 
-    // 依幕數切換時代天光色溫
-    const skyColors = { 1: '#EFE7D8', 2: '#DCE3EE', 3: '#E7ECF4' };
-    const skyCol = new THREE.Color(skyColors[actNum] || '#EFE7D8');
-    this.scene.background = skyCol;
-    this.scene.fog.color.copy(skyCol);
+    this.buildSkyDome(actNum);
+    const fogColors = { 1: '#EAE1D0', 2: '#D8DFEA', 3: '#E4E9F1' };
+    const fogCol = new THREE.Color(fogColors[actNum] || '#EAE1D0');
+    this.scene.background = fogCol;
+    this.scene.fog.color.copy(fogCol);
 
     const baseSet = new Set(actDef.walkableDef?.base || []);
     const unlockedSet = new Set(unlockedGates);
@@ -351,107 +461,183 @@ export class Jobs3DWorld {
         }
       }
     }
-
     this.blockSet = new Set([...this.lockedGateSet, ...this.sealedSet]);
 
-    // 外圍園區大地草坪／庭園底面（保證無視覺懸空黑洞）
-    const groundGeo = new THREE.PlaneGeometry(GRID.COLS * TILE_SIZE + 80, GRID.ROWS * TILE_SIZE + 80);
-    const groundMat = new THREE.MeshLambertMaterial({ color: actNum === 2 ? '#C5CFCE' : '#C9D3BF' });
-    const outerGround = new THREE.Mesh(groundGeo, groundMat);
-    outerGround.rotation.x = -Math.PI / 2;
-    outerGround.position.set((GRID.COLS * TILE_SIZE) / 2, -0.05, (GRID.ROWS * TILE_SIZE) / 2);
-    this.worldGroup.add(outerGround);
-
-    // 1. 建立地磚群組（依地板材質分 InstancedMesh，效能極佳）
-    const bucketsFloor = { wood: [], tile: [], marble: [], slate: [] };
-    for (const key of allSpaceSet) {
-      const [c, r] = key.split(',').map(Number);
-      const rm = this.findRoomForCell(actDef, c, r);
-      const spec = this.getRoomThemeSpec(rm?.id);
-      bucketsFloor[spec.floor].push([c, r]);
+    // 園區周邊暖色石板庭園（從門口望出去不懸空且地磚不模糊）
+    const groundGeo = new THREE.PlaneGeometry(GRID.COLS * TILE_SIZE + 90, GRID.ROWS * TILE_SIZE + 90);
+    const uvAttr = groundGeo.attributes.uv;
+    for (let i = 0; i < uvAttr.count; i++) {
+      uvAttr.setXY(i, uvAttr.getX(i) * 32, uvAttr.getY(i) * 26);
     }
+    const groundMesh = new THREE.Mesh(
+      groundGeo,
+      new THREE.MeshLambertMaterial({ map: this.textures.floorStone, color: '#D8DEC8' })
+    );
+    groundMesh.rotation.x = -Math.PI / 2;
+    groundMesh.position.set((GRID.COLS * TILE_SIZE) / 2, -0.05, (GRID.ROWS * TILE_SIZE) / 2);
+    this.worldGroup.add(groundMesh);
 
-    const tileGeo = new THREE.BoxGeometry(TILE_SIZE, 0.16, TILE_SIZE);
-    const dummy = new THREE.Object3D();
-    for (const [k, coords] of Object.entries(bucketsFloor)) {
-      if (!coords.length) continue;
-      const mat = new THREE.MeshLambertMaterial({ map: this.procTex[k] });
-      const inst = new THREE.InstancedMesh(tileGeo, mat, coords.length);
-      coords.forEach(([c, r], idx) => {
-        dummy.position.set((c + 0.5) * TILE_SIZE, -0.08, (r + 0.5) * TILE_SIZE);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        inst.setMatrixAt(idx, dummy.matrix);
-      });
-      inst.instanceMatrix.needsUpdate = true;
-      this.worldGroup.add(inst);
-    }
-
-    // 2. 建立周邊連續實體 3D 牆面（對每個可行走格子的四個鄰邊檢查）
-    const wallBuckets = { wallWarm: [], wallCool: [], wallDark: [], wallHall: [], shutter: [] };
+    // 1. 世界座標無縫地磚 + 建築實景牆面合併器（完全無博物館相框！每一面牆都是真實連貫建築貼圖）
+    const floorBuckets = {
+      floorWood: this.createBatchBuilder(),
+      floorStone: this.createBatchBuilder(),
+      floorSlate: this.createBatchBuilder(),
+    };
+    const wallBuckets = {
+      wallGarage: this.createBatchBuilder(),
+      wallOffice: this.createBatchBuilder(),
+      wallMac: this.createBatchBuilder(),
+      wallBoardroom: this.createBatchBuilder(),
+      wallNext: this.createBatchBuilder(),
+      wallPixarMusic: this.createBatchBuilder(),
+      wallStore: this.createBatchBuilder(),
+      wallKeynote: this.createBatchBuilder(),
+      shutter: this.createBatchBuilder(),
+    };
     const gateInstances = [];
 
-    const addWallPanel = (bucketKey, cx, cz, rotY, sealedOverride = false) => {
-      const target = sealedOverride ? 'shutter' : bucketKey;
-      wallBuckets[target].push({ x: cx, z: cz, ry: rotY });
-    };
-
     for (const key of allSpaceSet) {
       const [c, r] = key.split(',').map(Number);
       const rm = this.findRoomForCell(actDef, c, r);
       const spec = this.getRoomThemeSpec(rm?.id);
-      const cx = (c + 0.5) * TILE_SIZE;
-      const cz = (r + 0.5) * TILE_SIZE;
+      const x0 = c * TILE_SIZE;
+      const x1 = (c + 1) * TILE_SIZE;
+      const z0 = r * TILE_SIZE;
+      const z1 = (r + 1) * TILE_SIZE;
+
+      // 地板四邊形 (world-space UVs -> 無磚塊接縫)
+      this.pushQuad(
+        floorBuckets[spec.floor],
+        [x0, 0, z1],
+        [x1, 0, z1],
+        [x1, 0, z0],
+        [x0, 0, z0],
+        [0, 1, 0],
+        x0 / FLOOR_TILE_SPAN,
+        z1 / FLOOR_TILE_SPAN,
+        x1 / FLOOR_TILE_SPAN,
+        z0 / FLOOR_TILE_SPAN
+      );
+
       const isThisGate = this.lockedGateSet.has(key);
       const isThisSealed = this.sealedSet.has(key);
 
-      // 若是未解鎖大門格，豎立半透明紅色光柵入口門（面對開放室側）
       if (isThisGate) {
         const hasEast = allSpaceSet.has(`${c + 1},${r}`) && !this.lockedGateSet.has(`${c + 1},${r}`);
         const hasWest = allSpaceSet.has(`${c - 1},${r}`) && !this.lockedGateSet.has(`${c - 1},${r}`);
-        const rotY = (hasEast || hasWest) ? Math.PI / 2 : 0;
-        gateInstances.push({ x: cx, z: cz, ry: rotY });
+        const rotY = hasEast || hasWest ? Math.PI / 2 : 0;
+        gateInstances.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, ry: rotY });
       }
 
-      // 檢查四面外牆（非 allSpaceSet 則蓋實體牆）
-      const dirs = [
-        { dc: 0, dr: -1, dx: 0, dz: -TILE_SIZE / 2, ry: 0 },
-        { dc: 0, dr: 1, dx: 0, dz: TILE_SIZE / 2, ry: Math.PI },
-        { dc: 1, dr: 0, dx: TILE_SIZE / 2, dz: 0, ry: -Math.PI / 2 },
-        { dc: -1, dr: 0, dx: -TILE_SIZE / 2, dz: 0, ry: Math.PI / 2 },
-      ];
-      for (const d of dirs) {
-        const nKey = `${c + d.dc},${r + d.dr}`;
-        if (!allSpaceSet.has(nKey)) {
-          addWallPanel(spec.wall, cx + d.dx, cz + d.dz, d.ry, isThisSealed);
-        } else if (isThisSealed && !this.sealedSet.has(nKey)) {
-          // 封鎖區與一般走廊交界處放上降下的鋼鐵封鎖捲門
-          addWallPanel('shutter', cx + d.dx * 0.94, cz + d.dz * 0.94, d.ry, true);
-        }
+      // 檢查四向鄰邊：若是外牆則以完整連貫 16:9 比例 UV 建構實景牆面
+      // 北牆 (at z0, facing +Z into room -> left=x0, right=x1)
+      const nKey = `${c},${r - 1}`;
+      if (!allSpaceSet.has(nKey) || (isThisSealed && !this.sealedSet.has(nKey))) {
+        const target = isThisSealed ? 'shutter' : spec.wall;
+        this.pushQuad(
+          wallBuckets[target],
+          [x0, 0, z0],
+          [x1, 0, z0],
+          [x1, WALL_HEIGHT, z0],
+          [x0, WALL_HEIGHT, z0],
+          [0, 0, 1],
+          x0 / WALL_BAY_WIDTH,
+          0,
+          x1 / WALL_BAY_WIDTH,
+          1
+        );
+      }
+
+      // 南牆 (at z1, facing -Z into room -> left=x1, right=x0)
+      const sKey = `${c},${r + 1}`;
+      if (!allSpaceSet.has(sKey) || (isThisSealed && !this.sealedSet.has(sKey))) {
+        const target = isThisSealed ? 'shutter' : spec.wall;
+        const maxW = GRID.COLS * TILE_SIZE;
+        this.pushQuad(
+          wallBuckets[target],
+          [x1, 0, z1],
+          [x0, 0, z1],
+          [x0, WALL_HEIGHT, z1],
+          [x1, WALL_HEIGHT, z1],
+          [0, 0, -1],
+          (maxW - x1) / WALL_BAY_WIDTH,
+          0,
+          (maxW - x0) / WALL_BAY_WIDTH,
+          1
+        );
+      }
+
+      // 東牆 (at x1, facing -X into room -> left=z0, right=z1)
+      const eKey = `${c + 1},${r}`;
+      if (!allSpaceSet.has(eKey) || (isThisSealed && !this.sealedSet.has(eKey))) {
+        const target = isThisSealed ? 'shutter' : spec.wall;
+        this.pushQuad(
+          wallBuckets[target],
+          [x1, 0, z0],
+          [x1, 0, z1],
+          [x1, WALL_HEIGHT, z1],
+          [x1, WALL_HEIGHT, z0],
+          [-1, 0, 0],
+          z0 / WALL_BAY_WIDTH,
+          0,
+          z1 / WALL_BAY_WIDTH,
+          1
+        );
+      }
+
+      // 西牆 (at x0, facing +X into room -> left=z1, right=z0)
+      const wKey = `${c - 1},${r}`;
+      if (!allSpaceSet.has(wKey) || (isThisSealed && !this.sealedSet.has(wKey))) {
+        const target = isThisSealed ? 'shutter' : spec.wall;
+        const maxD = GRID.ROWS * TILE_SIZE;
+        this.pushQuad(
+          wallBuckets[target],
+          [x0, 0, z1],
+          [x0, 0, z0],
+          [x0, WALL_HEIGHT, z0],
+          [x0, WALL_HEIGHT, z1],
+          [1, 0, 0],
+          (maxD - z1) / WALL_BAY_WIDTH,
+          0,
+          (maxD - z0) / WALL_BAY_WIDTH,
+          1
+        );
       }
     }
 
-    const wallPanelGeo = new THREE.BoxGeometry(TILE_SIZE + 0.04, WALL_HEIGHT, 0.24);
-    for (const [k, items] of Object.entries(wallBuckets)) {
-      if (!items.length) continue;
-      const mat = new THREE.MeshLambertMaterial({ map: this.procTex[k] });
-      const inst = new THREE.InstancedMesh(wallPanelGeo, mat, items.length);
-      items.forEach((it, idx) => {
-        dummy.position.set(it.x, WALL_HEIGHT / 2, it.z);
-        dummy.rotation.set(0, it.ry, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        inst.setMatrixAt(idx, dummy.matrix);
-      });
-      inst.instanceMatrix.needsUpdate = true;
-      this.worldGroup.add(inst);
+    for (const [k, bucket] of Object.entries(floorBuckets)) {
+      const m = this.buildMeshFromBucket(
+        bucket,
+        new THREE.MeshLambertMaterial({
+          map: this.textures[k],
+          emissiveMap: this.textures[k],
+          emissive: '#ffffff',
+          emissiveIntensity: 0.14,
+        })
+      );
+      if (m) this.worldGroup.add(m);
     }
 
+    for (const [k, bucket] of Object.entries(wallBuckets)) {
+      const m = this.buildMeshFromBucket(
+        bucket,
+        new THREE.MeshLambertMaterial({
+          map: this.textures[k],
+          emissiveMap: this.textures[k],
+          emissive: '#ffffff',
+          emissiveIntensity: k === 'shutter' ? 0.15 : 0.28,
+          side: THREE.DoubleSide,
+        })
+      );
+      if (m) this.worldGroup.add(m);
+    }
+
+    // 2. 走廊入口處半透明紅色科技閘門
     if (gateInstances.length) {
-      const gateGeo = new THREE.PlaneGeometry(TILE_SIZE, WALL_HEIGHT * 0.9);
+      const dummy = new THREE.Object3D();
+      const gateGeo = new THREE.PlaneGeometry(TILE_SIZE, WALL_HEIGHT * 0.92);
       const gateMat = new THREE.MeshBasicMaterial({
-        map: this.procTex.gateHolo,
+        map: this.textures.gateHolo,
         transparent: true,
         side: THREE.DoubleSide,
         depthWrite: false,
@@ -468,169 +654,272 @@ export class Jobs3DWorld {
       this.worldGroup.add(gateInst);
     }
 
-    // 3. 每個房間專屬 3D 建築屋樑、懸掛房間招牌與歷史巨幅畫廊看板
+    // 3. 走廊門洞建築門框柱＋上樑（讓每個房間進出口具有實體厚度感與景深切換）
+    this.buildCorridorArchways(actDef, allSpaceSet);
+
+    // 4. 每個空間的天花結構、懸掛門牌與實景立體家具道具
     for (const rm of actDef.rooms || []) {
-      this.buildRoomDecorAndGallery(actNum, rm, sealedRoomSet.has(rm.id), allSpaceSet);
+      this.buildRoomCeilingAndProps(actNum, rm, sealedRoomSet.has(rm.id));
     }
   }
 
-  buildRoomDecorAndGallery(actNum, rm, isSealed, allSpaceSet = new Set()) {
+  buildCorridorArchways(actDef, allSpaceSet) {
+    const pillarMat = new THREE.MeshLambertMaterial({ color: '#383C44' });
+    const trimMat = new THREE.MeshLambertMaterial({ color: '#C8A464' });
+    const doorwayVisited = new Set();
+
+    for (const cells of Object.values(actDef.walkableDef?.gates || {})) {
+      let minC = Infinity, maxC = -Infinity, minR = Infinity, maxR = -Infinity;
+      for (const key of cells) {
+        const [c, r] = key.split(',').map(Number);
+        minC = Math.min(minC, c);
+        maxC = Math.max(maxC, c);
+        minR = Math.min(minR, r);
+        maxR = Math.max(maxR, r);
+      }
+      const sig = `${minC},${minR}-${maxC},${maxR}`;
+      if (!Number.isFinite(minC) || doorwayVisited.has(sig)) continue;
+      doorwayVisited.add(sig);
+
+      const cx = ((minC + maxC + 1) / 2) * TILE_SIZE;
+      const cz = ((minR + maxR + 1) / 2) * TILE_SIZE;
+      const spanW = (maxC - minC + 1) * TILE_SIZE;
+      const spanD = (maxR - minR + 1) * TILE_SIZE;
+      // 垂直牆面上的通道門樑
+      const lintel = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(0.35, spanW), 0.34, Math.max(0.35, spanD)),
+        pillarMat
+      );
+      lintel.position.set(cx, WALL_HEIGHT - 0.17, cz);
+      const sidePostA = new THREE.Mesh(new THREE.BoxGeometry(0.24, WALL_HEIGHT, 0.24), trimMat);
+      sidePostA.position.set(minC * TILE_SIZE + 0.12, WALL_HEIGHT / 2, minR * TILE_SIZE + 0.12);
+      const sidePostB = new THREE.Mesh(new THREE.BoxGeometry(0.24, WALL_HEIGHT, 0.24), trimMat);
+      sidePostB.position.set((maxC + 1) * TILE_SIZE - 0.12, WALL_HEIGHT / 2, (maxR + 1) * TILE_SIZE - 0.12);
+      this.worldGroup.add(lintel, sidePostA, sidePostB);
+    }
+  }
+
+  buildRoomCeilingAndProps(actNum, rm, isSealed) {
     const [c1, r1, c2, r2] = rm.rect;
     const midX = ((c1 + c2 + 1) / 2) * TILE_SIZE;
     const midZ = ((r1 + r2 + 1) / 2) * TILE_SIZE;
     const spanW = (c2 - c1 + 1) * TILE_SIZE;
     const spanD = (r2 - r1 + 1) * TILE_SIZE;
     const spec = this.getRoomThemeSpec(rm.id);
+    const rid = String(rm.id || '');
 
-    // 3a. 房間頂部開放式天窗橫樑（保持室內外通透感與空間高度）
+    // 4a. 室內空間加上實景天花頂棚＋木質橫樑（保留戶外／玻璃中庭如 HQ 與 Apple Store 看得到天空天窗）
     if (spec.roof) {
-      const beamMat = new THREE.MeshLambertMaterial({ color: spec.accent });
-      const beamCount = Math.min(4, Math.max(2, Math.floor((r2 - r1 + 1) / 3)));
+      const ceilMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(spanW, spanD),
+        new THREE.MeshLambertMaterial({
+          map: this.textures.ceiling,
+          color: rid.includes('stage') || rid.includes('next') ? '#262B35' : '#EFE7D8',
+        })
+      );
+      ceilMesh.rotation.x = Math.PI / 2;
+      ceilMesh.position.set(midX, WALL_HEIGHT, midZ);
+      this.worldGroup.add(ceilMesh);
+
+      const beamMat = new THREE.MeshLambertMaterial({ color: spec.woodTint });
+      const beamCount = Math.min(5, Math.max(2, Math.floor((r2 - r1 + 1) / 2.5)));
       for (let i = 0; i < beamCount; i++) {
         const t = (i + 0.5) / beamCount;
         const bz = (r1 + t * (r2 - r1 + 1)) * TILE_SIZE;
-        const beam = new THREE.Mesh(new THREE.BoxGeometry(spanW - 0.3, 0.16, 0.22), beamMat);
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(spanW - 0.2, 0.2, 0.26), beamMat);
         beam.position.set(midX, WALL_HEIGHT - 0.1, bz);
         this.worldGroup.add(beam);
       }
+    } else {
+      // 玻璃建築採光橫樑（抬頭看得到藍天白雲！）
+      const ribMat = new THREE.MeshLambertMaterial({ color: '#D0D6DF' });
+      const ribCount = Math.min(4, Math.max(2, Math.floor((r2 - r1 + 1) / 3)));
+      for (let i = 0; i < ribCount; i++) {
+        const t = (i + 0.5) / ribCount;
+        const bz = (r1 + t * (r2 - r1 + 1)) * TILE_SIZE;
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(spanW, 0.12, 0.14), ribMat);
+        rib.position.set(midX, WALL_HEIGHT - 0.06, bz);
+        this.worldGroup.add(rib);
+      }
     }
 
-    // 3b. 房間入口／頂部 3D 區域懸掛牌坊標示
+    // 4b. 吊掛空間指示牌匾（高掛天花樑下，完全不像牆上博物館掛畫）
     const signTex = this.makeSignTexture(
       isSealed ? `🔒 ${rm.label}` : rm.label,
-      isSealed ? '#59201C' : '#202326',
+      isSealed ? '#59201C' : '#1E222A',
       isSealed ? '#FFB4AB' : '#F4C84C'
     );
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
-    const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 0.92), signMat);
-    signMesh.position.set(midX, WALL_HEIGHT - 0.52, (r1 + 0.5) * TILE_SIZE);
+    const signMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 0.76),
+      new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide })
+    );
+    signMesh.position.set(midX, WALL_HEIGHT - 0.58, (r1 + 0.75) * TILE_SIZE);
     this.worldGroup.add(signMesh);
 
-    // 3c. 把 nanobanana3 繪製的歷史實景圖掛在實體牆面上（僅掛在實牆背側，絕不遮擋走廊或通道）
-    const mountMural = (imgUrl, x, y, z, ry, mw = 4.6, mh = 2.6) => {
-      if (!imgUrl) return;
-      const tex = this.getTexture(imgUrl);
+    // Helper: 建立立體木桌／實驗桌
+    const addDeskGroup = (x, z, rotY = 0, topW = 2.4, topD = 1.2, woodCol = '#A6784B') => {
       const grp = new THREE.Group();
-      const frame = new THREE.Mesh(
-        new THREE.BoxGeometry(mw + 0.24, mh + 0.24, 0.08),
-        new THREE.MeshLambertMaterial({ color: '#2B241D' })
-      );
-      const art = new THREE.Mesh(
-        new THREE.PlaneGeometry(mw, mh),
-        new THREE.MeshBasicMaterial({ map: tex || this.procTex.tile })
-      );
-      art.position.z = 0.05;
-      grp.add(frame, art);
-      grp.position.set(x, y, z);
-      grp.rotation.y = ry;
+      const woodMat = new THREE.MeshLambertMaterial({ map: this.textures.floorWood, color: woodCol });
+      const legMat = new THREE.MeshLambertMaterial({ color: '#33363C' });
+      const top = new THREE.Mesh(new THREE.BoxGeometry(topW, 0.14, topD), woodMat);
+      top.position.y = 0.88;
+      grp.add(top);
+      for (const lx of [-topW / 2 + 0.14, topW / 2 - 0.14]) {
+        for (const lz of [-topD / 2 + 0.12, topD / 2 - 0.12]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.88, 0.1), legMat);
+          leg.position.set(lx, 0.44, lz);
+          grp.add(leg);
+        }
+      }
+      grp.position.set(x, 0, z);
+      grp.rotation.y = rotY;
       this.worldGroup.add(grp);
+      return grp;
     };
 
-    const isSpanSolid = (cells) => cells.every(([tc, tr]) => !allSpaceSet.has(`${tc},${tr}`));
-    const midC = Math.floor((c1 + c2) / 2);
-    const midR = Math.floor((r1 + r2) / 2);
-    const views = rm.fpViews || {};
-    // 北牆畫作 (face +Z)
-    if (isSpanSolid([[c1 + 1, r1 - 1], [midC, r1 - 1]])) {
-      const mx = (c1 + 2.0) * TILE_SIZE;
-      mountMural(views.north || rm.fpScene, Math.min(midX, mx), 2.05, r1 * TILE_SIZE + 0.2, 0, Math.min(4.6, spanW * 0.52), 2.5);
-    }
-    // 南牆畫作 (face -Z)
-    if (isSpanSolid([[c1 + 1, r2 + 1], [midC, r2 + 1]])) {
-      const mx = (c1 + 2.0) * TILE_SIZE;
-      mountMural(views.south || rm.fpScene, Math.min(midX, mx), 2.05, (r2 + 1) * TILE_SIZE - 0.2, Math.PI, Math.min(4.6, spanW * 0.52), 2.45);
-    }
-    // 西牆畫作 (face +X)
-    if (isSpanSolid([[c1 - 1, midR - 1], [c1 - 1, midR], [c1 - 1, midR + 1]])) {
-      mountMural(views.west || rm.fpScene, c1 * TILE_SIZE + 0.2, 2.05, midZ, Math.PI / 2, Math.min(5.0, spanD * 0.44), 2.45);
-    }
-    // 東牆畫作 (face -X，例如董事會／談判／2007 Keynote 主牆面)
-    if (isSpanSolid([[c2 + 1, midR - 1], [c2 + 1, midR], [c2 + 1, midR + 1]])) {
-      mountMural(views.east || rm.fpScene, (c2 + 1) * TILE_SIZE - 0.2, 2.05, midZ, -Math.PI / 2, Math.min(5.0, spanD * 0.44), 2.45);
-    }
+    const addExecutiveChair = (x, z, rotY = 0) => {
+      const ch = new THREE.Group();
+      const leather = new THREE.MeshLambertMaterial({ color: '#3E2E26' });
+      const chrome = new THREE.MeshLambertMaterial({ color: '#AEB6C2' });
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.12, 0.62), leather);
+      seat.position.y = 0.52;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.72, 0.12), leather);
+      back.position.set(0, 0.88, -0.26);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.18, 0.48, 8), chrome);
+      stem.position.y = 0.24;
+      ch.add(seat, back, stem);
+      ch.position.set(x, 0, z);
+      ch.rotation.y = rotY;
+      this.worldGroup.add(ch);
+    };
 
-    // 3d. 各歷史空間專屬 3D 立體造景物件（低多邊形簡報繪本美學）
-    const rid = String(rm.id || '');
+    // 4c. 依房間歷史主題佈置可走近繞行的立體家具與道具群（帶來真實前後視差！）
     if (rid.includes('garage')) {
-      // Apple II 車庫原木工作檯＋發光綠螢幕主機雕塑
-      const desk = new THREE.Group();
-      const woodMat = new THREE.MeshLambertMaterial({ map: this.procTex.wood });
-      const top = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.16, 1.15), woodMat);
-      top.position.y = 0.88;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.28, 0.72), new THREE.MeshLambertMaterial({ color: '#E8DFCC' }));
-      body.position.set(0, 1.1, 0);
-      const crt = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.54, 0.56), new THREE.MeshLambertMaterial({ color: '#DDD3BE' }));
-      crt.position.set(0, 1.5, -0.05);
-      const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.36), new THREE.MeshBasicMaterial({ color: '#45D97E' }));
-      screen.position.set(0, 1.51, 0.24);
-      desk.add(top, body, crt, screen);
-      desk.position.set((c1 + 1.2) * TILE_SIZE, 0, (r1 + 1.3) * TILE_SIZE);
-      this.worldGroup.add(desk);
+      // Apple II 車庫實景木工作檯＋綠光 CRT 螢幕＋零件紙箱
+      const desk = addDeskGroup((c1 + 1.35) * TILE_SIZE, (r1 + 1.4) * TILE_SIZE, 0.22, 2.5, 1.2, '#BA8A5A');
+      const beige = new THREE.MeshLambertMaterial({ color: '#E8DFCC' });
+      const baseCase = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.24, 0.7), beige);
+      baseCase.position.set(0, 1.07, 0);
+      const crt = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.52, 0.54), beige);
+      crt.position.set(0, 1.45, -0.05);
+      const scr = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.52, 0.38),
+        new THREE.MeshBasicMaterial({ map: this.textures.appleCrt })
+      );
+      scr.position.set(0, 1.45, 0.23);
+      desk.add(baseCase, crt, scr);
+
+      // 角落堆疊的木箱／電子零件紙箱
+      const crateMat = new THREE.MeshLambertMaterial({ color: '#C69C6D' });
+      const crateA = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.85, 0.9), crateMat);
+      crateA.position.set((c1 + 0.8) * TILE_SIZE, 0.42, (r2 - 0.6) * TILE_SIZE);
+      const crateB = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.68, 0.7), crateMat);
+      crateB.position.set((c1 + 0.85) * TILE_SIZE, 1.18, (r2 - 0.55) * TILE_SIZE);
+      crateB.rotation.y = 0.3;
+      this.worldGroup.add(crateA, crateB);
     }
 
     if (rid.includes('hq') || rid.includes('crisis')) {
-      // 1997 2×2 大減法實體立式白板
+      // 1997 2×2 大減法立式白板＋工作長桌
       const easel = new THREE.Group();
       const legMat = new THREE.MeshLambertMaterial({ color: '#4E5560' });
-      const board = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.9, 0.1), new THREE.MeshLambertMaterial({ color: '#2B3038' }));
+      const board = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.95, 0.1), new THREE.MeshLambertMaterial({ color: '#2B3038' }));
       board.position.y = 1.65;
-      const face = new THREE.Mesh(new THREE.PlaneGeometry(2.22, 1.72), new THREE.MeshBasicMaterial({ map: this.procTex.whiteboard }));
-      face.position.set(0, 1.65, 0.06);
-      const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.2, 8), legMat);
-      postL.position.set(-0.95, 1.1, 0);
-      const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.2, 8), legMat);
-      postR.position.set(0.95, 1.1, 0);
-      easel.add(board, face, postL, postR);
-      easel.position.set(midX - 1.8, 0, (r1 + 1.35) * TILE_SIZE);
+      const faceF = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 1.75), new THREE.MeshBasicMaterial({ map: this.textures.whiteboard }));
+      faceF.position.set(0, 1.65, 0.06);
+      const faceB = faceF.clone();
+      faceB.position.z = -0.06;
+      faceB.rotation.y = Math.PI;
+      const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.3, 8), legMat);
+      postL.position.set(-1.0, 1.15, 0);
+      const postR = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.3, 8), legMat);
+      postR.position.set(1.0, 1.15, 0);
+      easel.add(board, faceF, faceB, postL, postR);
+      easel.position.set(midX - 1.5, 0, (r1 + 1.4) * TILE_SIZE);
+      easel.rotation.y = 0.25;
       this.worldGroup.add(easel);
+
+      addDeskGroup((c2 - 1.2) * TILE_SIZE, (r2 - 1.2) * TILE_SIZE, -0.15, 2.2, 1.05, '#D4B896');
     }
 
     if (rid.includes('mac')) {
-      // Macintosh 團隊屋頂海盜旗旗桿（微幅飄揚動畫）
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 3.4, 10), new THREE.MeshLambertMaterial({ color: '#D0D6DE' }));
-      pole.position.set((c2 - 0.5) * TILE_SIZE, 1.7, (r1 + 1.2) * TILE_SIZE);
+      // Macintosh 旗艦團隊桌＋飄揚海盜旗
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.07, 3.3, 10),
+        new THREE.MeshLambertMaterial({ color: '#D0D6DE' })
+      );
+      pole.position.set((c2 - 0.6) * TILE_SIZE, 1.65, (r1 + 1.1) * TILE_SIZE);
       const flag = new THREE.Mesh(
         new THREE.PlaneGeometry(1.5, 1.05),
-        new THREE.MeshBasicMaterial({ map: this.procTex.pirateFlag, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({ map: this.textures.pirateFlag, side: THREE.DoubleSide })
       );
-      flag.position.set((c2 - 0.5) * TILE_SIZE - 0.8, 2.85, (r1 + 1.2) * TILE_SIZE);
+      flag.position.set((c2 - 0.6) * TILE_SIZE - 0.8, 2.75, (r1 + 1.1) * TILE_SIZE);
       this.worldGroup.add(pole, flag);
-      this.animatedProps.push({ kind: 'flag', mesh: flag, baseRot: 0 });
+      this.animatedProps.push({ kind: 'flag', mesh: flag });
+      addDeskGroup((c1 + 1.5) * TILE_SIZE, (r1 + 1.4) * TILE_SIZE, 0, 2.4, 1.1, '#B8C4D4');
     }
 
     if (rid.includes('boardroom') || rid.includes('negotiation')) {
-      // 董事會／世紀談判紅木長會議桌
-      const tableMat = new THREE.MeshLambertMaterial({ color: '#5A3A24' });
-      const tableTop = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.14, 5.2), tableMat);
-      tableTop.position.set(midX, 0.92, midZ);
-      const base = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.88, 3.6), new THREE.MeshLambertMaterial({ color: '#3B2516' }));
-      base.position.set(midX, 0.44, midZ);
-      this.worldGroup.add(tableTop, base);
+      // 董事會紅木長桌＋環繞 6 張皮椅（雙向行走立體遮擋超明顯）
+      const confTable = addDeskGroup(midX, midZ, 0, 2.4, 5.8, '#6B4229');
+      const inlay = new THREE.Mesh(
+        new THREE.BoxGeometry(1.9, 0.02, 5.2),
+        new THREE.MeshLambertMaterial({ color: '#4B2B17' })
+      );
+      inlay.position.y = 0.96;
+      confTable.add(inlay);
+      for (const rz of [-1.9, 0, 1.9]) {
+        addExecutiveChair(midX - 1.55, midZ + rz, Math.PI / 2);
+        addExecutiveChair(midX + 1.55, midZ + rz, -Math.PI / 2);
+      }
+    }
+
+    if (rid.includes('pixar') || rid.includes('lisa')) {
+      addDeskGroup((c1 + 1.4) * TILE_SIZE, (r1 + 1.5) * TILE_SIZE, 0.12, 2.3, 1.15, '#B87A4F');
+      // 黃金電影膠捲疊塔
+      const reelMat = new THREE.MeshLambertMaterial({ color: '#D4A537' });
+      for (let i = 0; i < 3; i++) {
+        const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.14, 20), reelMat);
+        reel.position.set((c2 - 0.8) * TILE_SIZE, 0.1 + i * 0.16, (r2 - 1.0) * TILE_SIZE);
+        this.worldGroup.add(reel);
+      }
     }
 
     if (rid.includes('next')) {
-      // NeXTcube 消光黑方塊伺服器機柱
+      // NeXTcube 消光黑鎂合金立方主機機柱＋髮絲紋鋁合金外框＋翡翠綠狀態光條
+      const baseX = (c1 + 0.9) * TILE_SIZE;
+      const bodyMat = new THREE.MeshLambertMaterial({ color: '#262C38', emissive: '#101520' });
+      const bezelMat = new THREE.MeshLambertMaterial({ color: '#8B9BB0', emissive: '#222A36' });
+      const slotMat = new THREE.MeshBasicMaterial({ color: '#63E2A8' });
       for (const offsetZ of [-2.4, 2.4]) {
-        const monolith = new THREE.Mesh(
-          new THREE.BoxGeometry(1.05, 1.65, 1.05),
-          new THREE.MeshLambertMaterial({ color: '#1A1D24' })
-        );
-        monolith.position.set((c1 + 0.9) * TILE_SIZE, 0.82, midZ + offsetZ);
-        const led = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.95, 0.12), new THREE.MeshBasicMaterial({ color: '#57E39C' }));
-        led.position.set((c1 + 0.9) * TILE_SIZE + 0.52, 0.95, midZ + offsetZ);
-        this.worldGroup.add(monolith, led);
+        const monolith = new THREE.Mesh(new THREE.BoxGeometry(1.06, 1.56, 1.06), bodyMat);
+        monolith.position.set(baseX, 0.78, midZ + offsetZ);
+        const collar = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.12, 1.14), bezelMat);
+        collar.position.set(baseX, 1.58, midZ + offsetZ);
+        const cubeCap = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.54, 0.84), bodyMat);
+        cubeCap.position.set(baseX, 1.9, midZ + offsetZ);
+        const frameTrim = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 1.1), bezelMat);
+        frameTrim.position.set(baseX, 0.12, midZ + offsetZ);
+        const ledFront = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.96, 0.12), slotMat);
+        ledFront.position.set(baseX + 0.54, 0.92, midZ + offsetZ);
+        const slotBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.48), bezelMat);
+        slotBar.position.set(baseX + 0.43, 1.88, midZ + offsetZ);
+        this.worldGroup.add(monolith, collar, cubeCap, frameTrim, ledFront, slotBar);
       }
     }
 
     if (rid.includes('cube')) {
-      // 懸浮透明 G4 Cube 展示玻璃櫃
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 1.2), new THREE.MeshLambertMaterial({ color: '#FFFFFF' }));
-      plinth.position.set((c1 + 1.1) * TILE_SIZE, 0.45, (r1 + 1.4) * TILE_SIZE);
+      // G4 Cube 透明展示櫃
+      const plinth = new THREE.Mesh(
+        new THREE.BoxGeometry(1.25, 0.9, 1.25),
+        new THREE.MeshLambertMaterial({ color: '#FFFFFF' })
+      );
+      plinth.position.set((c1 + 1.2) * TILE_SIZE, 0.45, (r1 + 1.4) * TILE_SIZE);
       const vitrine = new THREE.Mesh(
-        new THREE.BoxGeometry(1.15, 1.15, 1.15),
+        new THREE.BoxGeometry(1.18, 1.18, 1.18),
         new THREE.MeshBasicMaterial({ color: '#BFE4FF', transparent: true, opacity: 0.25 })
       );
-      vitrine.position.set((c1 + 1.1) * TILE_SIZE, 1.48, (r1 + 1.4) * TILE_SIZE);
+      vitrine.position.set((c1 + 1.2) * TILE_SIZE, 1.49, (r1 + 1.4) * TILE_SIZE);
       const core = new THREE.Mesh(
         new THREE.BoxGeometry(0.58, 0.58, 0.58),
         new THREE.MeshLambertMaterial({ color: '#DCE7F2', emissive: '#223344' })
@@ -641,7 +930,6 @@ export class Jobs3DWorld {
     }
 
     if (rid.includes('ipod') || rid.includes('music')) {
-      // iPod 巨型白色經典轉盤拱門雕塑
       const arch = new THREE.Mesh(
         new THREE.TorusGeometry(1.25, 0.24, 12, 28),
         new THREE.MeshLambertMaterial({ color: '#FFFFFF' })
@@ -658,7 +946,7 @@ export class Jobs3DWorld {
     }
 
     if (rid.includes('retail')) {
-      // Apple Store 第五大道全透明玻璃正方體門面
+      // Apple Store 第五大道玻璃立方體＋木質 Genius Bar 展示桌
       const glassCube = new THREE.Mesh(
         new THREE.BoxGeometry(2.8, 2.8, 2.8),
         new THREE.MeshBasicMaterial({ color: '#D8EEFF', transparent: true, opacity: 0.24 })
@@ -670,29 +958,37 @@ export class Jobs3DWorld {
       );
       edges.position.copy(glassCube.position);
       this.worldGroup.add(glassCube, edges);
+      addDeskGroup((c1 + 1.4) * TILE_SIZE, (r2 - 1.2) * TILE_SIZE, 0, 2.5, 1.1, '#D8BF98');
     }
 
     if (rid.includes('stage')) {
-      // 2007 Keynote 發表會聚光燈圓台＋雙道光束
+      // 2007 Keynote 聚光燈舞台與主螢幕背板
       const podium = new THREE.Mesh(
         new THREE.CylinderGeometry(2.2, 2.5, 0.35, 28),
         new THREE.MeshLambertMaterial({ color: '#1B1E26' })
       );
       podium.position.set(midX, 0.17, midZ);
-      const beamMat = new THREE.MeshBasicMaterial({
-        color: '#FFF4C8',
-        transparent: true,
-        opacity: 0.14,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(2.2, 5.2, 24, 1, true), beamMat);
+      const stageScreen = new THREE.Mesh(
+        new THREE.PlaneGeometry(5.6, 2.7),
+        new THREE.MeshBasicMaterial({ map: this.textures.keynoteBanner })
+      );
+      stageScreen.position.set((c2 + 1) * TILE_SIZE - 0.18, 2.05, midZ);
+      stageScreen.rotation.y = -Math.PI / 2;
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(2.2, 5.2, 24, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: '#FFF4C8',
+          transparent: true,
+          opacity: 0.14,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
       cone.position.set(midX, 2.75, midZ);
-      this.worldGroup.add(podium, cone);
+      this.worldGroup.add(podium, stageScreen, cone);
     }
   }
 
-  // 在 32×16 網格上檢查玩家到目標點是否被實體牆面阻擋（防止隔牆顯示互動標籤）
   isOccludedOnGrid(visC, visR, targetC, targetR) {
     const dc = targetC - visC;
     const dr = targetR - visR;
@@ -724,7 +1020,6 @@ export class Jobs3DWorld {
   }
 
   syncDynamicEntities(state, me, actDef, waypoint, now) {
-    // A. 更新／建立場上互動物件與 NPC
     const seenNodes = new Set();
     for (const node of actDef?.nodes || []) {
       if (node.missionType === 'side' && node.role !== me.role && !me.isDev) continue;
@@ -766,7 +1061,7 @@ export class Jobs3DWorld {
         }
 
         const spMat = new THREE.SpriteMaterial({
-          map: this.getTexture(
+          map: this.getSpriteTexture(
             isNpc
               ? (CHARACTERS[node.speakerId].portraitUrl || CHARACTERS[node.speakerId].chibiUrl)
               : (node.iconUrl || UI_ICONS.interact)
@@ -788,12 +1083,11 @@ export class Jobs3DWorld {
         this.nodeVisuals.set(node.id, vis);
       }
 
-      // 動畫效果（NPC 四幀交替、寶箱水晶自轉上下浮動、完成後變綠減暗）
       if (vis.isNpc) {
         const ch = CHARACTERS[node.speakerId];
         const frames = ch?.spriteFrames;
         if (Array.isArray(frames) && frames.length) {
-          const tex = this.getTexture(frames[Math.floor(now / 380) % frames.length]);
+          const tex = this.getSpriteTexture(frames[Math.floor(now / 380) % frames.length]);
           if (tex && vis.sprite.material.map !== tex) {
             vis.sprite.material.map = tex;
             vis.sprite.material.needsUpdate = true;
@@ -817,7 +1111,6 @@ export class Jobs3DWorld {
       }
     }
 
-    // B. 更新／平滑插值全部場上同班同學／模擬隊友的 3D 位置
     const seenPlayers = new Set();
     for (const p of state.players || []) {
       if (p.uid === me.uid) continue;
@@ -838,7 +1131,7 @@ export class Jobs3DWorld {
         ring.position.y = 0.04;
 
         const sp = new THREE.Sprite(
-          new THREE.SpriteMaterial({ map: this.getTexture(roleInfo.chibiUrl), transparent: true })
+          new THREE.SpriteMaterial({ map: this.getSpriteTexture(roleInfo.chibiUrl), transparent: true })
         );
         sp.scale.set(1.65, 1.65, 1);
         sp.position.y = 0.96;
@@ -851,7 +1144,7 @@ export class Jobs3DWorld {
 
       if (pv.roleId !== p.role) {
         pv.roleId = p.role;
-        pv.sp.material.map = this.getTexture(roleInfo.chibiUrl);
+        pv.sp.material.map = this.getSpriteTexture(roleInfo.chibiUrl);
         pv.ring.material.color.set(roleInfo.color || '#438CC8');
       }
 
@@ -870,7 +1163,6 @@ export class Jobs3DWorld {
       }
     }
 
-    // C. 3D 追蹤目標與集結訊號直衝天際光柱
     if (waypoint) {
       if (!this.waypointMesh) {
         const beam = new THREE.Mesh(
@@ -921,7 +1213,6 @@ export class Jobs3DWorld {
       }
     }
 
-    // D. 場館旋轉雕塑／飄揚海盜旗動畫
     for (const prop of this.animatedProps) {
       if (prop.kind === 'spin') {
         prop.mesh.rotation.y = now * 0.0011;
@@ -956,7 +1247,6 @@ export class Jobs3DWorld {
       this.rebuildWorld(actNum, state.unlockedGates || [], state.sealedZones || []);
     }
 
-    // 同步解析度（手機直橫屏自適應）
     const rw = Math.max(320, hudWidth || this.canvas.width || 760);
     const rh = Math.max(200, hudHeight || this.canvas.height || 440);
     if (this.camera.aspect !== rw / rh) {
@@ -965,10 +1255,9 @@ export class Jobs3DWorld {
       this.renderer.setSize(rw, rh, false);
     }
 
-    // 更新 3D 攝影機位置與朝向（零跳圖、真實 360° 連續視角！）
     const camX = visC * TILE_SIZE;
     const camZ = visR * TILE_SIZE;
-    const camY = 1.62 + bobOffset;
+    const camY = 1.64 + bobOffset;
     this.camera.position.set(camX, camY, camZ);
     const lookDist = 10;
     this._lookTarget.set(
@@ -982,7 +1271,6 @@ export class Jobs3DWorld {
     this.syncDynamicEntities(state, me, actDef, waypoint, now);
     this.renderer.render(this.scene, this.camera);
 
-    // 把 3D 世界裡的所有物件標籤精準投影回 2D HUD 座標，供浮動名稱牌與準星鎖定使用
     const projectedEntities = [];
     for (const [nodeId, vis] of this.nodeVisuals) {
       const n = vis.node;
@@ -1093,6 +1381,7 @@ export class Jobs3DWorld {
   }
 
   dispose() {
+    this.clearGroup(this.skyGroup);
     this.clearGroup(this.worldGroup);
     this.clearGroup(this.dynamicGroup);
     this.renderer.dispose();

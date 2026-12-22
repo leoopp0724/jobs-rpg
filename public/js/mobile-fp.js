@@ -1,6 +1,6 @@
 // 手機端「WebGL 真 3D 實景世界」＋「Minecraft 手機版（PE）操控引擎」（自動降級支援 2.5D 光線投射備援）
 import { GRID, ROLES, CHARACTERS, ACTS, FP_SCENES, UI_ICONS } from './game-data.js';
-import { Jobs3DWorld } from './mobile-3d.js?v=20261222a';
+import { Jobs3DWorld } from './mobile-3d.js?v=20261222b';
 
 export class FirstPersonEngine {
   constructor(options) {

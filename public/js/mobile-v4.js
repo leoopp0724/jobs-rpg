@@ -11,7 +11,7 @@ import {
   TECH_MASTERY_CHALLENGES,
   getNpcQuickPrompts,
 } from './game-data.js';
-import { FirstPersonEngine } from './mobile-fp.js?v=20261222a';
+import { FirstPersonEngine } from './mobile-fp.js?v=20261222b';
 
 export function initMobileV4(ctxHooks) {
   const {

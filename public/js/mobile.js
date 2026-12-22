@@ -150,7 +150,7 @@ function handleServerMessage(msg) {
     const prevAct = latestState?.act;
     const prevPhase = latestState?.phase;
     latestState = msg.state;
-    const expectedVer = '20261222-3d';
+    const expectedVer = '20261222-3d-v2';
     if (latestState?.appVersion && latestState.appVersion !== expectedVer) {
       if (sessionStorage.getItem('jobs_reloaded_ver') !== latestState.appVersion) {
         sessionStorage.setItem('jobs_reloaded_ver', latestState.appVersion);
@@ -1099,7 +1099,7 @@ setInterval(() => {
 }, 1000);
 
 // 載入 V4 第一人稱實景＋Minecraft PE 操控＋AI NPC 博弈＋自動團隊雷達＋實戰工坊
-import('./mobile-v4.js?v=20261222a')
+import('./mobile-v4.js?v=20261222b')
   .then(({ initMobileV4 }) => {
     v4Controller = initMobileV4({
       getClient: () => client,

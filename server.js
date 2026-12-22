@@ -52,7 +52,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const THREE_BUILD_DIR = path.join(__dirname, 'node_modules', 'three', 'build');
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
-const APP_VERSION = '20261222-3d';
+const APP_VERSION = '20261222-3d-v2';
 
 let firebaseConfig = null;
 let adminAuth = null;
