@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>賈伯斯互動 RPG｜手機探索控制器</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23F6F1E7' stroke='%23202326' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='16' fill='%23438CC8' stroke='%23202326' stroke-width='4'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/css/style.css?v=20261222c" />
+</head>
+<body class="mobile-page">
+  <div class="mobile-shell">
+    <header class="mobile-header">
+      <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+        <img src="/assets/icons/apple2_manual.png" alt="" style="width:28px; height:28px; object-fit:contain; flex-shrink:0;" />
+        <div class="mobile-header-title">
+          <strong id="hdrTitle">賈伯斯互動 RPG</strong>
+          <span id="hdrSub">5×5 戰爭迷霧探索控制器</span>
+        </div>
+      </div>
+      <span id="hdrBadge" class="room-pill" style="background:#31353A;color:#F4C84C;border-color:#F4C84C;">未進房</span>
+    </header>
+
+    <main class="mobile-body">
+      <!-- 1. 進房表單 -->
+      <section id="joinSection" class="join-card">
+        <div>
+          <h2 style="margin:0 0 4px; font-size:1.15rem;">掃碼進房｜隱私與角色設定</h2>
+          <p style="margin:0; font-size:0.82rem; color:var(--ink-muted);">
+            免安裝任何 App！請對照大螢幕輸入房間代碼、學號與短暱稱。
+          </p>
+        </div>
+
+        <div class="field-group">
+          <label for="inRoom">房間代碼</label>
+          <input id="inRoom" class="input-text mono" value="JOBS01" maxlength="8" autocomplete="off" />
+        </div>
+
+        <div class="field-group">
+          <label for="inStudentId">學號（僅供後台核對與防冒用）</label>
+          <input id="inStudentId" class="input-text mono" placeholder="例如：B11204001" maxlength="16" autocomplete="off" />
+          <span class="field-hint">🛡 完整學號絕不會出現在大螢幕與結算錄影影片中；同一個學號綁定本台手機，禁止重複登入。</span>
+        </div>
+
+        <div class="field-group">
+          <label for="inNickname">短暱稱（最多 4 個中文字）<span id="nickCounter" class="mono">0/4</span></label>
+          <input id="inNickname" class="input-text" placeholder="例如：小蘋果" maxlength="8" autocomplete="off" />
+          <span class="field-hint">大螢幕僅顯示此短暱稱與職能色環（內建字詞過濾）。</span>
+        </div>
+
+        <div class="field-group">
+          <label>職務編制說明（進房依蘋果史實比例隨機盲抽配發）</label>
+          <div id="roleWeightInfo" class="role-weight-grid"></div>
+        </div>
+
+        <div id="joinError" class="toast-bar error" style="display:none;"></div>
+        <button id="btnJoin" class="btn btn-primary" style="justify-content:center; padding:12px; font-size:1rem;">
+          <img class="ui-icon" src="/assets/icons/node_portal.png" alt="" /> 進入 1976 矽谷探險
+        </button>
+      </section>
+
+      <!-- 2. 遊戲操作主畫面 -->
+      <section id="playSection" style="display:none; flex-direction:column; gap:10px;">
+        <div id="toastBar" class="toast-bar">請看大螢幕！使用下方方向鍵移動並按下「互動」調查發光物件。</div>
+        <div id="missionGuide" class="toast-bar warn" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <span id="missionText">正在追蹤本幕主線目標…</span>
+          <span id="missionDir" class="mono" style="font-weight:900; white-space:nowrap;"></span>
+        </div>
+
+        <!-- 劇情劇場鎖定／職能決策卡（僅 cutscene 期間出現） -->
+        <div id="cutscenePanel" class="cutscene-mobile-card" style="display:none;"></div>
+
+        <!-- 談判攻防戰術面板（僅 battle 期間出現） -->
+        <div id="battlePanel" class="battle-mobile-card" style="display:none;"></div>
+
+        <!-- 投票卡片（僅投票期間展開） -->
+        <div id="votePanel" class="vote-mobile-card" style="display:none;"></div>
+
+        <!-- 單人／補位模式職能切換（僅剩 1 位真人時自動出現，方便測試全部支線） -->
+        <div id="soloRoleBar" class="join-card" style="display:none; padding:9px 11px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span style="font-size:0.78rem; font-weight:800;">單人試玩模式｜可隨時切換職能：</span>
+            <div id="soloRoleBtns" style="display:flex; gap:5px; flex-wrap:wrap;"></div>
+          </div>
+        </div>
+
+        <!-- 5×5 戰爭迷霧局部視野 -->
+        <div id="fogCard" class="fog-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.8rem; font-weight:800;">
+            <span id="actMiniLabel">第一幕｜5×5 局部視野</span>
+            <span id="heldBadge" class="mono" style="color:var(--orange); display:inline-flex; align-items:center; gap:4px;"><img class="ui-icon-sm" src="/assets/icons/ui_backpack.png" alt="" /> 空手</span>
+          </div>
+          <div id="fogGrid" class="fog-grid"></div>
+          <div id="nearbyHint" style="font-size:0.78rem; color:var(--ink-muted); text-align:center;">
+            提示：只能看見周圍 2 格；全班位置與地圖請抬頭看大螢幕！
+          </div>
+        </div>
+
+        <!-- 十字方向鍵＋互動大鈕 -->
+        <div id="exploreControls" class="controls-row">
+          <div class="dpad">
+            <div></div>
+            <button class="dpad-btn" data-dc="0" data-dr="-1" aria-label="上">▲</button>
+            <div></div>
+            <button class="dpad-btn" data-dc="-1" data-dr="0" aria-label="左">◀</button>
+            <button class="dpad-btn" id="btnCenterWake" data-dc="0" data-dr="0" style="font-size:0.75rem;">定位</button>
+            <button class="dpad-btn" data-dc="1" data-dr="0" aria-label="右">▶</button>
+            <div></div>
+            <button class="dpad-btn" data-dc="0" data-dr="1" aria-label="下">▼</button>
+            <div></div>
+          </div>
+
+          <button id="btnInteract" class="interact-btn">
+            <img class="ui-icon-lg" src="/assets/icons/ui_interact.png" alt="" />
+            <span>互動／調查</span>
+          </button>
+        </div>
+
+        <!-- 角色大螢幕即時舞台動作 -->
+        <div id="actionCard" class="join-card" style="padding:10px 12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <strong style="font-size:0.86rem;">🎭 大螢幕即時角色動作</strong>
+            <span style="font-size:0.72rem; color:var(--ink-muted);">點擊後在大螢幕做出實體動作特效</span>
+          </div>
+          <div id="actionGrid" class="action-grid"></div>
+        </div>
+
+        <!-- RPG 道具欄（查看已收集史料並於舞台展示使用） -->
+        <div id="inventoryCard" class="join-card" style="padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:0.9rem; display:inline-flex; align-items:center; gap:6px;">
+              <img class="ui-icon" src="/assets/icons/ui_backpack.png" alt="" /> 我的 RPG 道具欄
+            </strong>
+            <span id="invCountBadge" class="mono" style="font-size:0.78rem; font-weight:800;">0 件道具</span>
+          </div>
+          <div id="inventoryGrid" class="inv-grid"></div>
+          <div id="inventoryDetail" class="inv-detail">
+            <div style="display:flex; align-items:flex-start; gap:10px; margin-bottom:8px;">
+              <img id="invDetailImg" class="inv-detail-img" src="/assets/icons/turtleneck.png" alt="" />
+              <div style="flex:1; min-width:0;">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                  <strong id="invDetailTitle" style="font-size:0.86rem;">請點選上方任一道具</strong>
+                  <span id="invDetailKind" class="status-tag">裝備</span>
+                </div>
+                <p id="invDetailLore" style="margin:4px 0 0; font-size:0.78rem; color:var(--ink-muted); line-height:1.45;"></p>
+              </div>
+            </div>
+            <button id="btnUseItem" type="button" class="btn btn-sm btn-primary" style="width:100%; justify-content:center;">
+              ✨ 在大螢幕使用／展示道具
+            </button>
+          </div>
+        </div>
+
+        <!-- 聊天公評與表情貼 -->
+        <div id="chatCard" class="join-card" style="padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:0.9rem; display:inline-flex; align-items:center; gap:6px;">
+              <img class="ui-icon" src="/assets/icons/ui_chat.png" alt="" /> 全班聊天公評與表情貼
+            </strong>
+            <span id="chatMuteStatus" style="font-size:0.74rem; color:var(--ink-muted);">公開討論中</span>
+          </div>
+          <div id="stickerGrid" class="sticker-grid"></div>
+          <div id="mobileChatList" class="chat-feed-list"></div>
+          <div class="chat-input-row">
+            <input id="inMobileChat" class="input-text" maxlength="40" placeholder="輸入 40 字內公評或討論…" autocomplete="off" />
+            <button id="btnSendChat" type="button" class="btn btn-primary btn-sm" style="white-space:nowrap;">送出</button>
+          </div>
+        </div>
+
+        <!-- 個人職能支線小成就（2 個） -->
+        <div id="achCard" class="join-card" style="padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <strong style="font-size:0.9rem; display:inline-flex; align-items:center; gap:6px;">
+              <img class="ui-icon" src="/assets/icons/ui_trophy.png" alt="" /> 我的職能個人支線成就
+            </strong>
+            <span id="achProgress" class="mono" style="font-size:0.8rem; font-weight:800;">0/2</span>
+          </div>
+          <div id="achList" class="ach-list"></div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:4px;">
+            <span id="mobileAuthStatus" style="font-size:0.74rem; color:var(--ink-muted);">登入後可保存本場個人徽章紀錄</span>
+            <button id="btnSaveMyAch" class="btn btn-sm btn-blue">💾 保存個人成就</button>
+          </div>
+          <div id="mobileAuthFallback" style="display:none; font-size:0.76rem;">
+            <a id="mobileAuthFallbackLink" href="#" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 5~10 秒快問快答彈窗 -->
+  <div id="triviaModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <strong id="triviaTitle" style="font-size:0.95rem; color:var(--orange);">📦 快問快答阻力</strong>
+        <span id="triviaTimer" class="room-pill" style="background:#FEEAE7;color:#B42318;">10s</span>
+      </div>
+      <p id="triviaQuestion" style="margin:0; font-size:0.98rem; font-weight:700; line-height:1.5;"></p>
+      <div id="triviaOptions" style="display:flex; flex-direction:column; gap:8px;"></div>
+    </div>
+  </div>
+
+  <!-- 史料、人物對話與彩蛋視覺小說彈窗 -->
+  <div id="storyModal" class="modal-backdrop hidden">
+    <div class="modal-card vn-modal-card">
+      <div id="storySpeakerBox" class="story-speaker-box hidden">
+        <img id="storyPortrait" class="story-portrait-img" src="" alt="" />
+        <div class="story-speaker-meta">
+          <strong id="storySpeakerName"></strong>
+          <span id="storySpeakerRole"></span>
+        </div>
+      </div>
+      <span id="storyBadge" class="room-pill" style="align-self:flex-start; background:var(--gold);">彩蛋發現</span>
+      <h3 id="storyTitle" style="margin:0; font-size:1.1rem;"></h3>
+      <p id="storyBody" style="margin:0; font-size:0.92rem; line-height:1.65; white-space:pre-line;"></p>
+      <button id="btnStoryClose" class="btn btn-primary" style="justify-content:center;">收下線索並繼續探索</button>
+    </div>
+  </div>
+
+  <script type="module" src="/js/mobile.js?v=20261222c"></script>
+</body>
+</html>

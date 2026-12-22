@@ -1,0 +1,61 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection sessions (ID: auto) -> fields: roomCode (string <= 16), ownerId (string <= 128), isPublic (bool), endingId (string <= 64), endingTitle (string <= 120), metrics (map), playerCount (number), discoverers (list <= 50), createdAt (string <= 64)
+// - Collection user_achievements (ID: userId) -> fields: uid (string <= 128, immutable), nickname (string <= 16), role (string <= 32), achievements (list <= 20), eggsFound (list <= 20), updatedAt (string <= 64)
+//
+// Access Matrix:
+// - Collection sessions -> get/list: signed-in owner (ownerId == request.auth.uid) or signed-in reader when isPublic == true; create/update/delete: false (server Admin SDK only)
+// - Collection user_achievements -> get/list/delete: signed-in owner (request.auth.uid == userId); create/update: signed-in owner with strict schema validation and immutable uid
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidUserAchievement(data) {
+      return hasRequiredFields(['uid', 'nickname', 'role', 'achievements', 'eggsFound', 'updatedAt'])
+        && hasOnlyAllowedFields(['uid', 'nickname', 'role', 'achievements', 'eggsFound', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 16
+        && data.role is string && data.role in ['hardware', 'design', 'strategy', 'ops']
+        && data.achievements is list && data.achievements.size() <= 20
+        && data.eggsFound is list && data.eggsFound.size() <= 20
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 64;
+    }
+
+    match /sessions/{sessionId} {
+      allow get, list: if isAuthenticated()
+        && (resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    match /user_achievements/{userId} {
+      allow get, list, delete: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && isValidUserAchievement(request.resource.data)
+        && request.resource.data.uid == userId
+        && request.resource.data.uid == request.auth.uid;
+      allow update: if isOwner(userId)
+        && isValidUserAchievement(request.resource.data)
+        && areImmutableFieldsUnchanged(['uid']);
+    }
+  }
+}
